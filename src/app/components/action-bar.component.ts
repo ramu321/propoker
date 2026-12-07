@@ -1,0 +1,113 @@
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { GameService } from '../poker/game.service';
+
+@Component({
+  selector: 'app-action-bar',
+  standalone: true,
+  imports: [FormsModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (legal(); as l) {
+      <div class="bar">
+        @if (l.canBet || l.canRaise) {
+          <div class="raise">
+            <div class="presets">
+              <button (click)="preset(0.5)">½ Pot</button>
+              <button (click)="preset(0.75)">¾ Pot</button>
+              <button (click)="preset(1)">Pot</button>
+              <button (click)="amount.set(l.maxRaiseTo)">Max</button>
+            </div>
+            <div class="slider">
+              <input type="range" [min]="l.minRaiseTo" [max]="l.maxRaiseTo" step="1"
+                     [ngModel]="amount()" (ngModelChange)="amount.set(+$event)" />
+              <input type="number" [min]="l.minRaiseTo" [max]="l.maxRaiseTo"
+                     [ngModel]="amount()" (ngModelChange)="amount.set(+$event)" />
+            </div>
+          </div>
+        }
+        <div class="buttons">
+          <button class="fold" (click)="game.act({ type: 'fold' })">Fold</button>
+          @if (l.canCheck) {
+            <button class="check" (click)="game.act({ type: 'check' })">Check</button>
+          } @else {
+            <button class="call" (click)="game.act({ type: 'call' })">
+              {{ l.callAmount >= myChips() ? 'All-in' : 'Call' }} {{ l.callAmount }}
+            </button>
+          }
+          @if (l.canBet || l.canRaise) {
+            <button class="raise-btn" (click)="raise()">
+              {{ amount() >= l.maxRaiseTo ? 'All-in' : l.canBet ? 'Bet' : 'Raise to' }} {{ amount() }}
+            </button>
+          }
+        </div>
+      </div>
+    } @else if (waiting()) {
+      <div class="bar waiting">Waiting for {{ waiting() }}…</div>
+    }
+  `,
+  styles: [`
+    .bar {
+      display: flex; gap: 16px; align-items: flex-end; justify-content: center; flex-wrap: wrap;
+      background: rgba(18, 14, 32, .95); border: 1px solid #3c3360; border-radius: 14px; padding: 12px 16px;
+    }
+    .waiting { color: #a99fd0; font-size: 14px; padding: 18px; }
+    .buttons { display: flex; gap: 10px; }
+    button {
+      border: 0; border-radius: 10px; padding: 12px 22px; font: 700 15px system-ui; color: #fff; cursor: pointer;
+      transition: transform .1s, filter .1s;
+    }
+    button:hover { filter: brightness(1.15); }
+    button:active { transform: scale(.96); }
+    .fold { background: #b91c1c; }
+    .check, .call { background: #2563eb; }
+    .raise-btn { background: #16a34a; min-width: 140px; }
+    .raise { display: flex; flex-direction: column; gap: 8px; }
+    .presets { display: flex; gap: 6px; }
+    .presets button { padding: 6px 10px; font-size: 12px; background: #3c3360; }
+    .slider { display: flex; gap: 8px; align-items: center; }
+    input[type=range] { width: 200px; accent-color: #16a34a; }
+    input[type=number] { width: 80px; padding: 6px; border-radius: 6px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; }
+  `],
+})
+export class ActionBarComponent {
+  game = inject(GameService);
+  legal = this.game.legal;
+  amount = signal(0);
+  myChips = computed(() => this.game.me()?.chips ?? 0);
+  waiting = computed(() => {
+    const s = this.game.state();
+    if (!s?.currentPlayerId) return null;
+    return s.players.find(p => p.id === s.currentPlayerId)?.name ?? null;
+  });
+
+  constructor() {
+    // Reset the slider only when a new decision starts — not on every broadcast (chat, media…).
+    let lastKey = '';
+    effect(() => {
+      const l = this.legal();
+      const s = this.game.state();
+      const key = l && s ? `${s.handNumber}:${s.street}:${l.minRaiseTo}:${l.callAmount}` : '';
+      if (l && key !== lastKey) this.amount.set(l.minRaiseTo);
+      lastKey = key;
+    });
+  }
+
+  preset(fraction: number): void {
+    const l = this.legal();
+    const s = this.game.state();
+    if (!l || !s) return;
+    const callAmt = l.callAmount;
+    const base = l.canBet ? 0 : s.players.reduce((m, p) => Math.max(m, p.bet), 0);
+    const target = Math.round(base + (s.totalPot + callAmt) * fraction);
+    this.amount.set(Math.max(l.minRaiseTo, Math.min(target, l.maxRaiseTo)));
+  }
+
+  raise(): void {
+    const l = this.legal();
+    if (!l) return;
+    const amt = Math.max(l.minRaiseTo, Math.min(this.amount(), l.maxRaiseTo));
+    if (amt >= l.maxRaiseTo) this.game.act({ type: 'allin' });
+    else this.game.act({ type: l.canBet ? 'bet' : 'raise', amount: amt });
+  }
+}

@@ -1,0 +1,441 @@
+import { Deck, cardToString } from './deck';
+import { evaluateHand } from './hand-evaluator';
+import {
+  Card, GameConfig, LegalActions, LogEntry, Player, PlayerAction, Pot, Street, Winner,
+} from './models';
+
+/**
+ * Pure, framework-agnostic No-Limit Texas Hold'em engine.
+ * Can run in the browser (local play) or on a Node server (multiplayer).
+ */
+export class PokerEngine {
+  players: Player[] = [];
+  board: Card[] = [];
+  street: Street = 'waiting';
+  dealerIndex = -1;
+  smallBlindIndex = -1;
+  bigBlindIndex = -1;
+  currentIndex = -1;
+  currentBet = 0;
+  minRaise = 0;
+  pots: Pot[] = [];
+  winners: Winner[] = [];
+  handNumber = 0;
+  log: LogEntry[] = [];
+
+  private deck = new Deck();
+  private logId = 0;
+  private leaving = new Set<string>();
+
+  constructor(public config: GameConfig) {}
+
+  // ---------------------------------------------------------------- seating
+
+  addPlayer(p: Pick<Player, 'id' | 'name' | 'avatar'>, chips = this.config.startingChips): Player {
+    const taken = new Set(this.players.map(x => x.seat));
+    let seat = 0;
+    while (taken.has(seat)) seat++;
+    const player: Player = {
+      ...p, seat, chips, holeCards: [], bet: 0, totalCommitted: 0,
+      folded: true, allIn: false, hasActed: false, sittingOut: false,
+    };
+    // Joining mid-hand is safe: the newcomer sits folded until the next deal.
+    this.mutateSeating(() => {
+      this.players.push(player);
+      this.players.sort((a, b) => a.seat - b.seat);
+    });
+    return player;
+  }
+
+  /** Change the players array while keeping dealer/blind/turn pointers on the same people. */
+  private mutateSeating(change: () => void): void {
+    const ids = [this.dealerIndex, this.smallBlindIndex, this.bigBlindIndex, this.currentIndex]
+      .map(i => (i >= 0 ? this.players[i]?.id : undefined));
+    const dealerSeat = this.players[this.dealerIndex]?.seat ?? -1;
+    change();
+    const idx = (id?: string) => (id ? this.players.findIndex(p => p.id === id) : -1);
+    [this.dealerIndex, this.smallBlindIndex, this.bigBlindIndex, this.currentIndex] = ids.map(idx);
+    if (this.dealerIndex === -1 && dealerSeat >= 0) {
+      // Dealer left: point at the seat just before theirs so the button still moves correctly.
+      const before = this.players.filter(p => p.seat < dealerSeat);
+      this.dealerIndex = before.length ? before.length - 1 : this.players.length - 1;
+    }
+  }
+
+  removePlayer(id: string): void {
+    const p = this.find(id);
+    if (!p) return;
+    if (this.isHandInProgress) {
+      // Fold them out of the current hand; remove at end of hand.
+      p.sittingOut = true;
+      this.leaving.add(id);
+      if (!p.folded && this.currentPlayer?.id === id) {
+        this.act(id, { type: 'fold' });
+      } else if (!p.folded) {
+        p.folded = true;
+        p.lastAction = 'Left';
+        const live = this.players.filter(x => !x.folded);
+        if (live.length === 1) this.awardUncontested(live[0]);
+        else if (this.findNextToAct(this.currentIndex) === -1) this.endBettingRound();
+      }
+    } else {
+      this.mutateSeating(() => (this.players = this.players.filter(x => x.id !== id)));
+    }
+  }
+
+  rebuy(id: string): void {
+    const p = this.find(id);
+    if (p && p.chips === 0 && !this.isHandInProgress) {
+      p.chips = this.config.startingChips;
+      p.sittingOut = false;
+      this.addLog(`${p.name} rebuys for ${p.chips}`);
+    }
+  }
+
+  // --------------------------------------------------------------- getters
+
+  get isHandInProgress(): boolean {
+    return this.street !== 'waiting' && this.street !== 'showdown';
+  }
+
+  get currentPlayer(): Player | undefined {
+    return this.currentIndex >= 0 ? this.players[this.currentIndex] : undefined;
+  }
+
+  /** Chips already gathered into the middle (excludes bets in front of players). */
+  get collectedPot(): number {
+    return this.players.reduce((s, p) => s + p.totalCommitted - p.bet, 0);
+  }
+
+  get totalPot(): number {
+    return this.players.reduce((s, p) => s + p.totalCommitted, 0);
+  }
+
+  find(id: string): Player | undefined {
+    return this.players.find(p => p.id === id);
+  }
+
+  canStartHand(): boolean {
+    return !this.isHandInProgress && this.players.filter(p => p.chips > 0 && !p.sittingOut && !this.leaving.has(p.id)).length >= 2;
+  }
+
+  // ------------------------------------------------------------ hand flow
+
+  startHand(): void {
+    if (!this.canStartHand()) throw new Error('Not enough players');
+
+    // Drop players who left mid-hand, mark busted ones as sitting out.
+    this.mutateSeating(() => (this.players = this.players.filter(p => !this.leaving.has(p.id))));
+    this.leaving.clear();
+    for (const p of this.players) {
+      p.holeCards = [];
+      p.bet = 0;
+      p.totalCommitted = 0;
+      p.allIn = false;
+      p.hasActed = false;
+      p.lastAction = undefined;
+      if (p.chips === 0) p.sittingOut = true;
+      p.folded = p.sittingOut;
+    }
+
+    this.handNumber++;
+    this.board = [];
+    this.pots = [];
+    this.winners = [];
+    this.deck.reset();
+    this.addLog(`— Hand #${this.handNumber} —`);
+
+    this.dealerIndex = this.nextActiveIndex(this.dealerIndex);
+    const active = this.players.filter(p => !p.folded);
+
+    if (active.length === 2) {
+      // Heads-up: dealer posts small blind and acts first preflop.
+      this.smallBlindIndex = this.dealerIndex;
+      this.bigBlindIndex = this.nextActiveIndex(this.dealerIndex);
+    } else {
+      this.smallBlindIndex = this.nextActiveIndex(this.dealerIndex);
+      this.bigBlindIndex = this.nextActiveIndex(this.smallBlindIndex);
+    }
+
+    // Deal two cards each, starting left of the dealer.
+    for (let round = 0; round < 2; round++) {
+      let i = this.dealerIndex;
+      for (let n = 0; n < active.length; n++) {
+        i = this.nextActiveIndex(i);
+        this.players[i].holeCards.push(this.deck.deal());
+      }
+    }
+
+    this.street = 'preflop';
+    this.postBlind(this.players[this.smallBlindIndex], this.config.smallBlind, 'SB');
+    this.postBlind(this.players[this.bigBlindIndex], this.config.bigBlind, 'BB');
+    this.currentBet = this.config.bigBlind;
+    this.minRaise = this.config.bigBlind;
+
+    this.currentIndex = this.findNextToAct(this.nextActiveIndex(this.bigBlindIndex));
+    if (this.currentIndex === -1) this.endBettingRound();
+  }
+
+  private postBlind(p: Player, amount: number, label: string): void {
+    const paid = this.commit(p, amount);
+    p.lastAction = `${label} ${paid}`;
+    this.addLog(`${p.name} posts ${label} ${paid}`);
+  }
+
+  private commit(p: Player, amount: number): number {
+    const paid = Math.min(amount, p.chips);
+    p.chips -= paid;
+    p.bet += paid;
+    p.totalCommitted += paid;
+    if (p.chips === 0) p.allIn = true;
+    return paid;
+  }
+
+  getLegalActions(playerId: string): LegalActions | null {
+    const p = this.currentPlayer;
+    if (!p || p.id !== playerId || !this.isHandInProgress) return null;
+
+    const toCall = Math.max(0, this.currentBet - p.bet);
+    const maxRaiseTo = p.bet + p.chips;
+    const baseMin = this.currentBet === 0 ? this.config.bigBlind : this.currentBet + this.minRaise;
+
+    return {
+      canFold: true,
+      canCheck: toCall === 0,
+      canCall: toCall > 0,
+      callAmount: Math.min(toCall, p.chips),
+      canBet: this.currentBet === 0 && p.chips > 0,
+      // If the player already acted and wasn't re-opened by a full raise, they may only call/fold.
+      canRaise: this.currentBet > 0 && maxRaiseTo > this.currentBet && !p.hasActed,
+      minRaiseTo: Math.min(baseMin, maxRaiseTo),
+      maxRaiseTo,
+    };
+  }
+
+  act(playerId: string, action: PlayerAction): void {
+    const p = this.currentPlayer;
+    const legal = this.getLegalActions(playerId);
+    if (!p || !legal) throw new Error('Not your turn');
+
+    switch (action.type) {
+      case 'fold':
+        p.folded = true;
+        p.lastAction = 'Fold';
+        this.addLog(`${p.name} folds`);
+        break;
+
+      case 'check':
+        if (!legal.canCheck) throw new Error('Cannot check');
+        p.lastAction = 'Check';
+        this.addLog(`${p.name} checks`);
+        break;
+
+      case 'call': {
+        if (!legal.canCall) throw new Error('Nothing to call');
+        const paid = this.commit(p, legal.callAmount);
+        p.lastAction = p.allIn ? `All-in ${p.bet}` : `Call ${paid}`;
+        this.addLog(`${p.name} ${p.allIn ? 'calls all-in' : 'calls'} ${paid}`);
+        break;
+      }
+
+      case 'bet':
+      case 'raise':
+      case 'allin': {
+        const target = action.type === 'allin'
+          ? legal.maxRaiseTo
+          : Math.min(Math.floor(action.amount ?? 0), legal.maxRaiseTo);
+
+        if (target <= this.currentBet) {
+          // An "all-in" that doesn't exceed the current bet is just a call.
+          if (action.type !== 'allin') throw new Error('Raise too small');
+          if (legal.canCall) return this.act(playerId, { type: 'call' });
+          return this.act(playerId, { type: 'check' });
+        }
+        const isAllIn = target === legal.maxRaiseTo;
+        if (!isAllIn && target < legal.minRaiseTo) throw new Error(`Minimum is ${legal.minRaiseTo}`);
+        if (this.currentBet > 0 && !legal.canRaise && !isAllIn) throw new Error('Cannot raise');
+
+        const raiseSize = target - this.currentBet;
+        const wasBet = this.currentBet === 0;
+        this.commit(p, target - p.bet);
+
+        if (raiseSize >= this.minRaise) {
+          // Full raise: re-opens the action for everyone else.
+          this.minRaise = raiseSize;
+          for (const o of this.players) if (o !== p) o.hasActed = false;
+        }
+        this.currentBet = target;
+        const verb = p.allIn ? 'All-in' : wasBet ? 'Bet' : 'Raise';
+        p.lastAction = `${verb} ${target}`;
+        this.addLog(`${p.name} ${p.allIn ? 'goes all-in' : wasBet ? 'bets' : 'raises to'} ${target}`);
+        break;
+      }
+    }
+
+    p.hasActed = true;
+    this.advance();
+  }
+
+  private advance(): void {
+    const live = this.players.filter(p => !p.folded);
+    if (live.length === 1) {
+      this.awardUncontested(live[0]);
+      return;
+    }
+    const next = this.findNextToAct(this.nextIndex(this.currentIndex));
+    if (next === -1) this.endBettingRound();
+    else this.currentIndex = next;
+  }
+
+  /** First seat (starting at `from`, inclusive) that still needs to act. */
+  private findNextToAct(from: number): number {
+    const n = this.players.length;
+    for (let k = 0; k < n; k++) {
+      const i = (from + k) % n;
+      const p = this.players[i];
+      if (p.folded || p.allIn) continue;
+      if (!p.hasActed || p.bet < this.currentBet) return i;
+    }
+    return -1;
+  }
+
+  private endBettingRound(): void {
+    for (const p of this.players) {
+      p.bet = 0;
+      p.hasActed = false;
+    }
+    this.currentBet = 0;
+    this.minRaise = this.config.bigBlind;
+    this.currentIndex = -1;
+
+    const canAct = this.players.filter(p => !p.folded && !p.allIn);
+    const runOut = canAct.length <= 1;
+
+    switch (this.street) {
+      case 'preflop': this.dealBoard(3, 'flop'); break;
+      case 'flop': this.dealBoard(1, 'turn'); break;
+      case 'turn': this.dealBoard(1, 'river'); break;
+      case 'river': this.showdown(); return;
+    }
+
+    if (runOut) {
+      this.endBettingRound(); // keep dealing until showdown
+      return;
+    }
+    for (const p of this.players) if (!p.folded && !p.allIn) p.lastAction = undefined;
+    this.currentIndex = this.findNextToAct(this.nextIndex(this.dealerIndex));
+  }
+
+  private dealBoard(count: number, street: Street): void {
+    this.deck.deal(); // burn
+    for (let i = 0; i < count; i++) this.board.push(this.deck.deal());
+    this.street = street;
+    this.addLog(`${street.toUpperCase()}: ${this.board.map(cardToString).join(' ')}`);
+  }
+
+  private awardUncontested(winner: Player): void {
+    const amount = this.totalPot;
+    winner.chips += amount;
+    this.winners = [{ playerId: winner.id, amount, handName: '', bestCards: [] }];
+    this.pots = [{ amount, eligible: [winner.id] }];
+    this.addLog(`${winner.name} wins ${amount}`);
+    this.finishHand();
+  }
+
+  private showdown(): void {
+    this.street = 'showdown';
+    this.pots = this.buildPots();
+    const live = this.players.filter(p => !p.folded);
+    const results = new Map(live.map(p => [p.id, evaluateHand([...p.holeCards, ...this.board])]));
+    const totals = new Map<string, Winner>();
+
+    for (const pot of this.pots) {
+      const best = Math.max(...pot.eligible.map(id => results.get(id)!.score));
+      // Order winners clockwise from the dealer so odd chips go to the first one.
+      const potWinners = this.seatOrderFromDealer().filter(
+        p => pot.eligible.includes(p.id) && results.get(p.id)!.score === best,
+      );
+      const share = Math.floor(pot.amount / potWinners.length);
+      let remainder = pot.amount - share * potWinners.length;
+
+      for (const w of potWinners) {
+        const won = share + (remainder-- > 0 ? 1 : 0);
+        w.chips += won;
+        const r = results.get(w.id)!;
+        const prev = totals.get(w.id);
+        totals.set(w.id, {
+          playerId: w.id, amount: (prev?.amount ?? 0) + won, handName: r.name, bestCards: r.cards,
+        });
+      }
+    }
+
+    for (const p of live) {
+      const r = results.get(p.id)!;
+      this.addLog(`${p.name} shows ${p.holeCards.map(cardToString).join(' ')} (${r.name})`);
+    }
+    this.winners = [...totals.values()];
+    for (const w of this.winners) {
+      this.addLog(`${this.find(w.playerId)!.name} wins ${w.amount} with ${w.handName}`);
+    }
+    this.finishHand();
+  }
+
+  /** Split the money into a main pot and side pots based on how much each player committed. */
+  buildPots(): Pot[] {
+    const live = this.players.filter(p => !p.folded);
+    const levels = [...new Set(live.map(p => p.totalCommitted))].sort((a, b) => a - b);
+    const pots: Pot[] = [];
+    let prev = 0;
+    for (const level of levels) {
+      const amount = this.players.reduce(
+        (s, p) => s + Math.min(p.totalCommitted, level) - Math.min(p.totalCommitted, prev), 0,
+      );
+      const eligible = live.filter(p => p.totalCommitted >= level).map(p => p.id);
+      if (amount > 0) {
+        // Merge with previous pot if the same players are eligible.
+        const last = pots[pots.length - 1];
+        if (last && last.eligible.join() === eligible.join()) last.amount += amount;
+        else pots.push({ amount, eligible });
+      }
+      prev = level;
+    }
+    // Folded players may have committed more than any live player (e.g. two players
+    // put in a big raise and later both folded). That dead money goes to the top pot.
+    const dead = this.totalPot - pots.reduce((s, p) => s + p.amount, 0);
+    if (dead > 0 && pots.length) pots[pots.length - 1].amount += dead;
+    return pots;
+  }
+
+  private finishHand(): void {
+    this.street = 'showdown';
+    this.currentIndex = -1;
+    for (const p of this.players) p.bet = 0;
+  }
+
+  // -------------------------------------------------------------- helpers
+
+  private nextIndex(i: number): number {
+    return (i + 1) % this.players.length;
+  }
+
+  /** Next seat that is dealt into the hand (not sitting out / busted). */
+  private nextActiveIndex(i: number): number {
+    const n = this.players.length;
+    for (let k = 1; k <= n; k++) {
+      const j = (((i + k) % n) + n) % n;
+      const p = this.players[j];
+      if (!p.sittingOut && (this.isHandInProgress ? !p.folded : p.chips > 0)) return j;
+    }
+    return -1;
+  }
+
+  private seatOrderFromDealer(): Player[] {
+    const n = this.players.length;
+    return Array.from({ length: n }, (_, k) => this.players[(this.dealerIndex + 1 + k) % n]);
+  }
+
+  addLog(text: string): void {
+    this.log.push({ id: ++this.logId, text });
+    if (this.log.length > 200) this.log.shift();
+  }
+}

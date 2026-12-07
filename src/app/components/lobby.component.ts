@@ -1,0 +1,144 @@
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { GameService } from '../poker/game.service';
+import { MediaService } from '../poker/media.service';
+
+const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', '🐙', '🤠', '👽', '🤖', '🦄'];
+
+@Component({
+  selector: 'app-lobby',
+  standalone: true,
+  imports: [FormsModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="lobby">
+      <div class="panel">
+        <div class="logo">♠ ♥ ♣ ♦</div>
+        <h1>Texas Hold'em</h1>
+        <p>Poker night with friends — with voice &amp; video.</p>
+
+        <div class="tabs">
+          <button [class.active]="mode() === 'join'" (click)="mode.set('join')">Join a table</button>
+          <button [class.active]="mode() === 'create'" (click)="mode.set('create')">Create a table</button>
+        </div>
+
+        <label>Your name
+          <input [(ngModel)]="name" maxlength="16" placeholder="e.g. Ram" />
+        </label>
+        <div class="avatars">
+          @for (a of avatars; track a) {
+            <button type="button" [class.sel]="avatar === a" (click)="avatar = a">{{ a }}</button>
+          }
+        </div>
+
+        @if (mode() === 'join') {
+          <label>Room code
+            <input [(ngModel)]="code" maxlength="6" placeholder="ABC123" class="code" />
+          </label>
+        } @else {
+          <div class="row">
+            <label>Blinds
+              <select [(ngModel)]="blindLevel">
+                @for (b of blinds; track $index) { <option [ngValue]="$index">{{ b[0] }} / {{ b[1] }}</option> }
+              </select>
+            </label>
+            <label>Buy-in
+              <select [(ngModel)]="buyIn">
+                <option [ngValue]="50">50 BB</option>
+                <option [ngValue]="100">100 BB</option>
+                <option [ngValue]="200">200 BB</option>
+              </select>
+            </label>
+          </div>
+          <label>Time to act
+            <select [(ngModel)]="turnSeconds">
+              <option [ngValue]="20">20 sec</option>
+              <option [ngValue]="30">30 sec</option>
+              <option [ngValue]="60">60 sec</option>
+            </select>
+          </label>
+        }
+
+        <div class="row checks">
+          <label class="check"><input type="checkbox" [(ngModel)]="useCam" /> Camera</label>
+          <label class="check"><input type="checkbox" [(ngModel)]="useMic" /> Microphone</label>
+        </div>
+
+        <button class="go" [disabled]="busy() || !name.trim() || (mode() === 'join' && code.trim().length < 6)" (click)="go()">
+          {{ busy() ? 'Connecting…' : mode() === 'join' ? 'Join table' : 'Create table' }}
+        </button>
+        @if (game.error()) { <div class="err">{{ game.error() }}</div> }
+        @if (!game.connected()) { <div class="muted">Connecting to server…</div> }
+      </div>
+    </div>
+  `,
+  styles: [`
+    .lobby { min-height: 100dvh; display: grid; place-items: center; padding: 16px; overflow-y: auto;
+      background: radial-gradient(circle at 50% 30%, #2a1f4d, #0b0816 70%); }
+    .panel { width: min(400px, 100%); background: #161127; border: 1px solid #3c3360; border-radius: 18px; padding: 24px;
+      display: flex; flex-direction: column; gap: 12px; box-shadow: 0 30px 60px rgba(0,0,0,.6); }
+    .logo { text-align: center; font-size: 26px; letter-spacing: 8px; color: #e11d48; }
+    h1 { margin: 0; text-align: center; color: #fff; }
+    p { margin: 0 0 4px; text-align: center; color: #a99fd0; font-size: 14px; }
+    .tabs { display: flex; background: #0e0b1a; border-radius: 10px; padding: 4px; }
+    .tabs button { flex: 1; border: 0; background: none; color: #a99fd0; padding: 9px; border-radius: 8px; font-weight: 700; cursor: pointer; }
+    .tabs button.active { background: #3c3360; color: #fff; }
+    label { display: flex; flex-direction: column; gap: 6px; color: #cfc6f5; font-size: 13px; flex: 1; }
+    .row { display: flex; gap: 12px; }
+    .checks { gap: 20px; }
+    label.check { flex-direction: row; align-items: center; flex: 0; white-space: nowrap; font-size: 14px; }
+    input:not([type=checkbox]), select { padding: 10px; border-radius: 8px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; font-size: 16px; }
+    .code { text-transform: uppercase; letter-spacing: 4px; font-weight: 800; text-align: center; }
+    .avatars { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+    .avatars button { font-size: 22px; padding: 4px; border-radius: 8px; border: 2px solid transparent; background: #0e0b1a; cursor: pointer; }
+    .avatars button.sel { border-color: #7c4dff; background: #2c2547; }
+    .go { margin-top: 6px; padding: 14px; border: 0; border-radius: 10px; font: 800 16px system-ui; color: #fff; cursor: pointer;
+      background: linear-gradient(135deg, #7c4dff, #5a2fae); }
+    .go:disabled { opacity: .55; cursor: default; }
+    .err { color: #fca5a5; font-size: 13px; text-align: center; }
+    .muted { color: #a99fd0; font-size: 12px; text-align: center; }
+  `],
+})
+export class LobbyComponent {
+  game = inject(GameService);
+  private media = inject(MediaService);
+
+  readonly avatars = AVATARS;
+  readonly blinds = [[5, 10], [10, 20], [25, 50], [50, 100]];
+  mode = signal<'join' | 'create'>('create');
+  busy = signal(false);
+
+  name = localStorage.getItem('poker:name') ?? '';
+  avatar = localStorage.getItem('poker:avatar') ?? AVATARS[0];
+  code = '';
+  blindLevel = 1;
+  buyIn = 100;
+  turnSeconds = 30;
+  useCam = true;
+  useMic = true;
+
+  constructor() {
+    const fromLink = new URLSearchParams(location.search).get('room');
+    if (fromLink) {
+      this.code = fromLink.toUpperCase();
+      this.mode.set('join');
+    }
+  }
+
+  async go(): Promise<void> {
+    this.busy.set(true);
+    localStorage.setItem('poker:name', this.name.trim());
+    localStorage.setItem('poker:avatar', this.avatar);
+    // Ask for camera/mic first so the stream is ready when calls start.
+    if (this.useCam || this.useMic) await this.media.start(this.useCam, this.useMic);
+
+    const [sb, bb] = this.blinds[this.blindLevel];
+    const ok = this.mode() === 'join'
+      ? await this.game.join(this.code, this.name.trim(), this.avatar)
+      : await this.game.createRoom(this.name.trim(), this.avatar, {
+          smallBlind: sb, bigBlind: bb, startingChips: bb * this.buyIn, turnSeconds: this.turnSeconds,
+        });
+    if (!ok) this.media.stop();
+    this.busy.set(false);
+  }
+}

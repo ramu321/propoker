@@ -1,0 +1,103 @@
+// Run with: npx tsx test/engine.test.ts
+import assert from 'node:assert/strict';
+import { evaluateHand, HandCategory } from '../src/app/poker/hand-evaluator';
+import { PokerEngine } from '../src/app/poker/poker-engine';
+import { Card, PlayerAction } from '../src/app/poker/models';
+
+function randomAction(e: PokerEngine, id: string): PlayerAction {
+  const l = e.getLegalActions(id)!;
+  const r = Math.random();
+  if (r < 0.15) return { type: 'fold' };
+  if (r < 0.22 && (l.canBet || l.canRaise)) return { type: 'allin' };
+  if (r < 0.4 && (l.canBet || l.canRaise)) return { type: l.canBet ? 'bet' : 'raise', amount: l.minRaiseTo + Math.floor(Math.random() * 50) };
+  return l.canCheck ? { type: 'check' } : { type: 'call' };
+}
+
+const c = (s: string): Card => {
+  const map: Record<string, number> = { A: 14, K: 13, Q: 12, J: 11, T: 10 };
+  const r = s.slice(0, -1);
+  return { rank: (map[r] ?? Number(r)) as Card['rank'], suit: s.slice(-1) as Card['suit'] };
+};
+const hand = (s: string) => evaluateHand(s.split(' ').map(c));
+
+// ---- evaluator
+assert.equal(hand('Ah Kh Qh Jh Th 2c 3d').category, HandCategory.StraightFlush);
+assert.equal(hand('Ah 2d 3c 4s 5h 9c Kd').category, HandCategory.Straight);
+assert.equal(hand('9h 9d 9c 4s 4h 2c Kd').category, HandCategory.FullHouse);
+assert.equal(hand('2h 7h 9h Jh Kh 2c 2d').category, HandCategory.Flush);
+assert.equal(hand('Ah Ad Kc Ks 2h 2c 7d').category, HandCategory.TwoPair);
+assert.ok(hand('Ah Ad Kc 7s 2h').score > hand('Kh Kd Ac 7s 2h').score, 'AA beats KK');
+assert.ok(hand('Ah Ad Kc 7s 2h').score > hand('Ah Ad Qc 7s 2h').score, 'kicker');
+assert.ok(hand('6h 2d 3c 4s 5h').score > hand('Ah 2d 3c 4s 5h').score, '6-high straight beats wheel');
+assert.equal(hand('Ah Kd Qc Js 9h').score, hand('As Kc Qd Jh 9s').score, 'split');
+console.log('✓ evaluator');
+
+// ---- side pots
+{
+  const e = new PokerEngine({ smallBlind: 5, bigBlind: 10, startingChips: 1000 });
+  e.addPlayer({ id: 'a', name: 'A', avatar: '' }, 100);
+  e.addPlayer({ id: 'b', name: 'B', avatar: '' }, 300);
+  e.addPlayer({ id: 'c', name: 'C', avatar: '' }, 1000);
+  e.startHand();
+  // Dealer = A (seat 0), SB = B, BB = C, A acts first.
+  e.act('a', { type: 'allin' });
+  e.act('b', { type: 'allin' });
+  e.act('c', { type: 'call' });
+  assert.equal(e.street, 'showdown');
+  assert.deepEqual(e.pots.map(p => [p.amount, p.eligible.length]), [[300, 3], [400, 2]]);
+  assert.equal(e.players.reduce((s, p) => s + p.chips, 0), 1400, 'chips conserved');
+  console.log('✓ side pots');
+}
+
+// ---- uncalled bet & fold-out
+{
+  const e = new PokerEngine({ smallBlind: 5, bigBlind: 10, startingChips: 200 });
+  e.addPlayer({ id: 'a', name: 'A', avatar: '' });
+  e.addPlayer({ id: 'b', name: 'B', avatar: '' });
+  e.startHand(); // heads-up: A dealer/SB acts first
+  assert.equal(e.currentPlayer!.id, 'a');
+  e.act('a', { type: 'raise', amount: 30 });
+  e.act('b', { type: 'fold' });
+  assert.equal(e.find('a')!.chips, 210);
+  assert.equal(e.find('b')!.chips, 190);
+  console.log('✓ heads-up fold');
+}
+
+// ---- min raise validation & BB option
+{
+  const e = new PokerEngine({ smallBlind: 5, bigBlind: 10, startingChips: 500 });
+  ['a', 'b', 'c'].forEach(id => e.addPlayer({ id, name: id, avatar: '' }));
+  e.startHand();
+  assert.throws(() => e.act('a', { type: 'raise', amount: 15 }));
+  e.act('a', { type: 'call' });
+  e.act('b', { type: 'call' });
+  assert.equal(e.street, 'preflop', 'BB still has option');
+  assert.ok(e.getLegalActions('c')!.canCheck);
+  e.act('c', { type: 'check' });
+  assert.equal(e.street, 'flop');
+  assert.equal(e.board.length, 3);
+  console.log('✓ BB option');
+}
+
+// ---- random simulation: chip conservation over many hands
+{
+  const e = new PokerEngine({ smallBlind: 10, bigBlind: 20, startingChips: 1000 });
+  for (let i = 0; i < 6; i++) e.addPlayer({ id: 'p' + i, name: 'P' + i, avatar: '' });
+  let hands = 0;
+  let rebuys = 0;
+  while (hands < 3000) {
+    if (!e.canStartHand()) e.players.forEach(p => { if (p.chips === 0) { e.rebuy(p.id); rebuys++; } });
+    e.startHand();
+    let guard = 0;
+    while (e.isHandInProgress) {
+      const p = e.currentPlayer!;
+      e.act(p.id, randomAction(e, p.id));
+      if (++guard > 200) throw new Error('infinite loop');
+    }
+    const total = e.players.reduce((s, p) => s + p.chips, 0);
+    assert.equal(total, 6000 + rebuys * 1000, `chips conserved on hand ${hands}`);
+    assert.ok(e.players.every(p => p.chips >= 0));
+    hands++;
+  }
+  console.log(`✓ simulated ${hands} random hands`);
+}

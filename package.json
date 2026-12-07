@@ -1,0 +1,32 @@
+{
+  "name": "holdem-poker",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "postinstall": "npm --prefix server install",
+    "dev": "concurrently -k -n server,web -c magenta,cyan \"npm:server\" \"npm:start\"",
+    "start": "ng serve --host 0.0.0.0 --proxy-config proxy.conf.json",
+    "server": "npm --prefix server run dev",
+    "build": "ng build",
+    "prod": "npm run build && npm --prefix server start",
+    "test": "tsx test/engine.test.ts && npm --prefix server test"
+  },
+  "dependencies": {
+    "@angular/common": "^19.2.0",
+    "@angular/compiler": "^19.2.0",
+    "@angular/core": "^19.2.0",
+    "@angular/forms": "^19.2.0",
+    "@angular/platform-browser": "^19.2.0",
+    "rxjs": "~7.8.0",
+    "tslib": "^2.6.0",
+    "socket.io-client": "^4.8.1"
+  },
+  "devDependencies": {
+    "@angular-devkit/build-angular": "^19.2.0",
+    "@angular/cli": "^19.2.0",
+    "@angular/compiler-cli": "^19.2.0",
+    "tsx": "^4.19.0",
+    "typescript": "~5.7.0",
+    "concurrently": "^9.1.0"
+  }
+}

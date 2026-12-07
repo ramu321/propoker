@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": ["src", "test", "../src/app/poker/*.ts"],
+  "exclude": ["../src/app/poker/game.service.ts", "../src/app/poker/socket.service.ts", "../src/app/poker/media.service.ts"]
+}
