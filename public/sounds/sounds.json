@@ -1,0 +1,17 @@
+{
+  "deal": null,
+  "blind": null,
+  "check": null,
+  "call": null,
+  "bet": null,
+  "raise": null,
+  "reraise": null,
+  "allin": null,
+  "fold": null,
+  "flop": null,
+  "turn": null,
+  "river": null,
+  "show": null,
+  "win": null,
+  "yourTurn": null
+}

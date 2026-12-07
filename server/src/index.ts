@@ -14,6 +14,7 @@ const ROOM_IDLE_MS = 15 * 60_000;
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
 };
 
@@ -38,6 +39,11 @@ const http = createServer((req, res) => {
   const safe = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
   let file = join(STATIC_DIR, safe);
   if (!file.startsWith(STATIC_DIR) || !existsSync(file) || statSync(file).isDirectory()) {
+    if (url.pathname.startsWith('/sounds/')) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     file = join(STATIC_DIR, 'index.html'); // SPA fallback
   }
   res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });

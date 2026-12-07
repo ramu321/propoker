@@ -13,9 +13,13 @@ const CALLOUTS: Partial<Record<EventKind, string>> = {
   river: 'River',
 };
 
+export type SoundKey = EventKind | 'yourTurn';
+
 /**
- * Table sounds, synthesized with the Web Audio API (no audio files to host),
- * plus optional spoken callouts using the browser's built-in speech synthesis.
+ * Table sounds plus optional spoken callouts (browser speech synthesis).
+ *
+ * Custom sound files: list them in public/sounds/sounds.json, e.g. { "raise": "raise.mp3" },
+ * and put the files in public/sounds/. Any event without a file uses a built-in synthesized sound.
  */
 @Injectable({ providedIn: 'root' })
 export class SoundService {
@@ -23,6 +27,9 @@ export class SoundService {
   readonly voice = signal(load('poker:voice', true));
 
   private ctx: AudioContext | null = null;
+  /** Decoded custom sound files, by event. */
+  private buffers = new Map<SoundKey, AudioBuffer>();
+  private loading: Promise<void> | null = null;
   private lastLogId = 0;
   private roomId = '';
   private wasMyTurn = false;
@@ -30,7 +37,10 @@ export class SoundService {
   constructor() {
     // Browsers only allow audio after a user gesture; unlock on the first tap/click.
     if (typeof document !== 'undefined') {
-      const unlock = () => this.audio()?.resume();
+      const unlock = () => {
+        void this.audio()?.resume();
+        void this.loadCustomSounds();
+      };
       document.addEventListener('pointerdown', unlock, { once: true });
       document.addEventListener('keydown', unlock, { once: true });
     }
@@ -75,16 +85,56 @@ export class SoundService {
   }
 
   play(kind: EventKind, mine = false): void {
-    if (this.effects()) this.effect(kind, mine);
+    if (this.effects() && !this.playFile(kind)) this.effect(kind, mine);
     const words = CALLOUTS[kind];
     if (this.voice() && words) this.say(words);
   }
 
   yourTurn(): void {
-    if (!this.effects()) return;
+    if (!this.effects() || this.playFile('yourTurn')) return;
     const t = this.now();
     this.tone(880, t, 0.12, 'sine', 0.18);
     this.tone(1320, t + 0.12, 0.2, 'sine', 0.18);
+  }
+
+  // ---------------------------------------------------------- sound files
+
+  /** Fetch and decode the files listed in /sounds/sounds.json (once). Missing files are ignored. */
+  loadCustomSounds(): Promise<void> {
+    this.loading ??= (async () => {
+      const ctx = this.audio();
+      if (!ctx) return;
+      let manifest: Partial<Record<SoundKey, string | null>> = {};
+      try {
+        const res = await fetch('sounds/sounds.json', { cache: 'no-cache' });
+        if (res.ok) manifest = await res.json();
+      } catch { return; }
+      await Promise.all(Object.entries(manifest).map(async ([key, file]) => {
+        if (!file) return;
+        try {
+          const res = await fetch(`sounds/${file}`);
+          if (!res.ok) return;
+          this.buffers.set(key as SoundKey, await ctx.decodeAudioData(await res.arrayBuffer()));
+        } catch {
+          console.warn(`Could not load sound "${file}" for ${key}`);
+        }
+      }));
+    })();
+    return this.loading;
+  }
+
+  /** Play a custom file if one is loaded. Returns false so the caller can fall back to a synth sound. */
+  private playFile(key: SoundKey): boolean {
+    const ctx = this.audio();
+    const buffer = this.buffers.get(key);
+    if (!ctx || !buffer) return false;
+    const src = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    gain.gain.value = 0.8;
+    src.buffer = buffer;
+    src.connect(gain).connect(ctx.destination);
+    src.start();
+    return true;
   }
 
   // --------------------------------------------------------------- effects
