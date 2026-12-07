@@ -13,16 +13,30 @@ import { GameService } from '../poker/game.service';
         @if (l.canBet || l.canRaise) {
           <div class="raise">
             <div class="presets">
+              <button (click)="amount.set(l.minRaiseTo)">Min</button>
               <button (click)="preset(0.5)">½ Pot</button>
               <button (click)="preset(0.75)">¾ Pot</button>
               <button (click)="preset(1)">Pot</button>
-              <button (click)="amount.set(l.maxRaiseTo)">Max</button>
+              <button (click)="amount.set(l.maxRaiseTo)">All-in</button>
             </div>
-            <div class="slider">
-              <input type="range" [min]="l.minRaiseTo" [max]="l.maxRaiseTo" step="1"
-                     [ngModel]="amount()" (ngModelChange)="amount.set(+$event)" />
-              <input type="number" [min]="l.minRaiseTo" [max]="l.maxRaiseTo"
-                     [ngModel]="amount()" (ngModelChange)="amount.set(+$event)" />
+            <div class="amount-row">
+              <button class="step" (click)="step(-1)" [disabled]="amount() <= l.minRaiseTo" aria-label="Decrease">−</button>
+              <input class="range" type="range" [min]="l.minRaiseTo" [max]="l.maxRaiseTo" [step]="1"
+                     [ngModel]="amount()" (ngModelChange)="amount.set(+$event)" aria-label="Raise amount slider" />
+              <button class="step" (click)="step(1)" [disabled]="amount() >= l.maxRaiseTo" aria-label="Increase">+</button>
+              <label class="money" title="Type an amount">
+                <span>$</span>
+                <input type="number" inputmode="numeric" [min]="l.minRaiseTo" [max]="l.maxRaiseTo" [step]="bigBlind()"
+                       [ngModel]="amount()" (ngModelChange)="typed($event)" (blur)="clampAmount()"
+                       (keydown.enter)="raise()" aria-label="Raise amount" />
+              </label>
+            </div>
+            <div class="hint">
+              @if (amount() < l.minRaiseTo) {
+                Minimum is \${{ l.minRaiseTo }} — it will be raised to that
+              } @else {
+                {{ l.canBet ? 'Bet' : 'Raise to' }} \${{ l.minRaiseTo }}–\${{ l.maxRaiseTo }} · type, slide or tap a preset
+              }
             </div>
           </div>
         }
@@ -64,12 +78,31 @@ import { GameService } from '../poker/game.service';
     .fold { background: #b91c1c; }
     .check, .call { background: #2563eb; }
     .raise-btn { background: #16a34a; min-width: 140px; }
-    .raise { display: flex; flex-direction: column; gap: 8px; }
-    .presets { display: flex; gap: 6px; }
-    .presets button { padding: 6px 10px; font-size: 12px; background: #3c3360; }
-    .slider { display: flex; gap: 8px; align-items: center; }
-    input[type=range] { width: 200px; accent-color: #16a34a; }
-    input[type=number] { width: 80px; padding: 6px; border-radius: 6px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; }
+    .raise { display: flex; flex-direction: column; gap: 8px; min-width: min(420px, 100%); flex: 1 1 360px; max-width: 520px; }
+    .presets { display: flex; gap: 6px; flex-wrap: wrap; }
+    .presets button { padding: 7px 11px; font-size: 13px; background: #3c3360; }
+    .amount-row { display: flex; align-items: center; gap: 8px; }
+    .range { flex: 1; min-width: 90px; accent-color: #16a34a; height: 28px; }
+    .step { width: 36px; height: 36px; padding: 0; border-radius: 50%; background: #2c2547; border: 1px solid #3c3360; font-size: 20px; line-height: 1; flex-shrink: 0; }
+    .step:disabled { opacity: .4; cursor: default; }
+    .money {
+      display: flex; align-items: center; gap: 2px; flex-shrink: 0;
+      background: #0e0b1a; border: 2px solid #16a34a; border-radius: 10px; padding: 0 8px;
+    }
+    .money span { color: #4ade80; font-weight: 800; font-size: 17px; }
+    .money input {
+      width: 92px; padding: 8px 2px; border: 0; background: transparent; color: #fff;
+      font: 800 18px system-ui; outline: none; -moz-appearance: textfield;
+    }
+    .money input::-webkit-outer-spin-button, .money input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    .hint { font-size: 12px; color: #a99fd0; }
+    @media (max-width: 700px) {
+      .bar { flex-direction: column; align-items: stretch; gap: 10px; padding: 10px; }
+      .raise { min-width: 0; max-width: none; flex: none; }
+      .buttons { justify-content: space-between; }
+      .buttons button { flex: 1; padding: 12px 8px; }
+      .raise-btn { min-width: 0; }
+    }
   `],
 })
 export class ActionBarComponent {
@@ -93,6 +126,27 @@ export class ActionBarComponent {
       if (l && key !== lastKey) this.amount.set(l.minRaiseTo);
       lastKey = key;
     });
+  }
+
+  bigBlind = computed(() => this.game.state()?.settings.bigBlind ?? 2);
+
+  /** − / + buttons move by one big blind. */
+  step(direction: 1 | -1): void {
+    const l = this.legal();
+    if (!l) return;
+    const next = this.amount() + direction * this.bigBlind();
+    this.amount.set(Math.max(l.minRaiseTo, Math.min(next, l.maxRaiseTo)));
+  }
+
+  /** Typing: keep exactly what was typed until the field loses focus or the raise is sent. */
+  typed(value: unknown): void {
+    const n = Math.floor(Number(value));
+    this.amount.set(Number.isFinite(n) ? n : 0);
+  }
+
+  clampAmount(): void {
+    const l = this.legal();
+    if (l) this.amount.set(Math.max(l.minRaiseTo, Math.min(this.amount() || l.minRaiseTo, l.maxRaiseTo)));
   }
 
   preset(fraction: number): void {
