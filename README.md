@@ -55,7 +55,14 @@ npx cloudflared tunnel --url http://localhost:3000    # or: ngrok http 3000
 ```
 Share the `https://…` URL it prints.
 
-**Option B: deploy.** Any Node host that supports WebSockets (Render, Railway, Fly.io, a VPS):
+**Option B: free hosting on Render (recommended).** The repo includes a `render.yaml` blueprint:
+1. Open https://render.com/deploy?repo=https://github.com/ramu321/propoker and sign in with GitHub.
+2. Click **Apply**. Render builds the app and gives you an `https://propoker.onrender.com`-style URL.
+3. Share that URL. Every push to `main` redeploys automatically.
+
+Free-tier caveats: the service sleeps after 15 minutes with no traffic and takes about a minute to wake on the next visit. Rooms are kept in memory, so a sleep, restart or redeploy ends any open tables.
+
+**Option C: other hosts.** Any Node host that supports WebSockets (Render, Railway, Fly.io, a VPS):
 - Build command: `npm install && npm run build`
 - Start command: `npm --prefix server start`
 - The server serves the Angular app and the socket on the same port (`PORT` env var).

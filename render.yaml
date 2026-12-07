@@ -1,0 +1,16 @@
+# Render Blueprint — one-click deploy: https://render.com/deploy?repo=https://github.com/ramu321/propoker
+services:
+  - type: web
+    name: propoker
+    runtime: node
+    plan: free
+    # Install client + server deps (dev deps are needed for the Angular build), then build the client.
+    buildCommand: npm install --include=dev && npm run build
+    # The server hosts the built Angular app and Socket.IO on the same port.
+    startCommand: npm --prefix server start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Optional — add these in the Render dashboard if friends can't see video on some networks:
+      # TURN_URL, TURN_USERNAME, TURN_PASSWORD
