@@ -18,9 +18,7 @@ import { CardComponent } from './card.component';
           <button class="x" (click)="closed.emit()">✕</button>
         </header>
 
-        @if (loading()) {
-          <div class="empty">Loading…</div>
-        } @else if (data(); as d) {
+        @if (data(); as d) {
           @if (d.sessions.length) {
             <div class="controls">
               <label>Session
@@ -78,6 +76,8 @@ import { CardComponent } from './card.component';
               <div class="empty">No hands saved yet for this session.</div>
             }
           </div>
+        } @else {
+          <div class="empty">{{ loading() ? 'Loading…' : 'Could not load the history.' }}</div>
         }
         <p class="note">Every hand is saved on the server. Other players' cards appear only if they showed them at showdown.</p>
       </div>
