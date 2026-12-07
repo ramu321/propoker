@@ -109,7 +109,7 @@ async function main() {
 
   // ---- defaults & typed buy-in
   {
-    assert.deepEqual(validateSettings({}), { bigBlind: 2, smallBlind: 1, startingChips: 1000, turnSeconds: 30 });
+    assert.deepEqual(validateSettings({}), { bigBlind: 2, smallBlind: 1, startingChips: 1000, turnSeconds: 30, theme: 'auto' });
     assert.equal(validateSettings({ bigBlind: 2, startingChips: 750 }).startingChips, 750);
     assert.equal(validateSettings({ bigBlind: 2, startingChips: 5 }).startingChips, 20, 'min 10 BB');
     console.log('✓ $1/$2 defaults, custom buy-in');
@@ -185,6 +185,21 @@ async function main() {
     assert.ok(views.get(other)!.players.find(p => p.id === winner)!.holeCards.every(c => c === null), 'hidden again');
     room.dispose();
     console.log('✓ show cards after the hand (bluff), hidden again next hand');
+  }
+
+  // ---- themes
+  {
+    const { room, views } = makeRoom();
+    const a = room.join('sA', 'A', '')!;
+    room.join('sB', 'B', '');
+    assert.equal(views.get('sB')!.settings.theme, 'auto');
+    assert.equal(room.setTheme(a.id, 'halloween'), null);
+    assert.equal(views.get('sB')!.settings.theme, 'halloween', 'everyone gets the new theme');
+    assert.equal(room.setTheme(a.id, 'not-a-theme'), 'Unknown theme');
+    room.reset(a.id, { bigBlind: 4 });
+    assert.equal(room.settings.theme, 'halloween', 'reset keeps the theme');
+    room.dispose();
+    console.log('✓ table themes sync and persist through reset');
   }
 
   // ---- table full

@@ -10,6 +10,8 @@ export interface RoomSettings {
   startingChips: number;
   /** Seconds a player has to act before auto check/fold. */
   turnSeconds: number;
+  /** Table theme id (see themes.ts), or "auto" to follow holidays. */
+  theme: string;
 }
 
 export interface ChatMessage {
@@ -186,6 +188,8 @@ export interface ClientEvents {
   'admin:reset': (settings: Partial<RoomSettings>) => void;
   /** Anyone: pause (true) or resume (false). */
   'admin:pause': (paused: boolean) => void;
+  /** Anyone: change the table theme for everyone ("auto" or a theme id). */
+  'admin:theme': (theme: string) => void;
   'profile:update': (profile: ProfileUpdate) => void;
   /** Saved hands for a session of this room (default: the current session). */
   'history:get': (req: { sessionId?: string }, ack: (res: HistoryResponse | { error: string }) => void) => void;

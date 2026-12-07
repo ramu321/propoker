@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Card, PlayerAction } from '../../src/app/poker/models';
 import { describeHand } from '../../src/app/poker/hand-evaluator';
 import { cardToString } from '../../src/app/poker/deck';
+import { AUTO_THEME, THEMES, findTheme } from '../../src/app/poker/themes';
 import { PokerEngine } from '../../src/app/poker/poker-engine';
 import {
   ChatMessage, HistoryResponse, MediaState, ProfileUpdate, PublicPlayer, RoomSettings, StoredHand, TableView,
@@ -250,6 +251,20 @@ export class Room {
       this.frozenTurnMs = null;
       this.maybeStartNextHand();
     }
+    this.lastActivity = Date.now();
+    this.broadcast();
+    return null;
+  }
+
+  /** Change the table theme for everyone. Permanent rooms remember it. */
+  setTheme(memberId: string, theme: string): string | null {
+    const m = this.members.get(memberId);
+    if (!m) return 'Not at this table';
+    if (!validTheme(theme)) return 'Unknown theme';
+    if (theme === this.settings.theme) return null;
+    this.settings = { ...this.settings, theme };
+    this.addLog(`${m.name} changed the table theme to ${theme === AUTO_THEME ? 'Auto (holidays)' : findTheme(theme).name}`);
+    if (this.named) this.queue(() => this.store!.updateRoomSettings(this.key, this.settings));
     this.lastActivity = Date.now();
     this.broadcast();
     return null;
@@ -640,7 +655,12 @@ export function validateSettings(s: Partial<RoomSettings> | undefined): RoomSett
     // Buy-in is any amount from 10 big blinds up to 1,000,000 (default $1,000).
     startingChips: clamp(Math.floor(Number(s?.startingChips) || 1000), bb * 10, 1_000_000),
     turnSeconds: clamp(Math.floor(Number(s?.turnSeconds) || 30), 10, 120),
+    theme: validTheme(s?.theme) ? s!.theme! : AUTO_THEME,
   };
+}
+
+export function validTheme(theme: unknown): theme is string {
+  return typeof theme === 'string' && (theme === AUTO_THEME || THEMES.some(t => t.id === theme));
 }
 
 function clamp(n: number, min: number, max: number): number {

@@ -13,6 +13,7 @@ import { IconComponent } from './icon.component';
 import { ProfileComponent } from './profile.component';
 import { SessionHistoryComponent } from './session-history.component';
 import { describeHand } from '../poker/hand-evaluator';
+import { AUTO_THEME, THEMES, holidayThemeFor, findTheme, resolveTheme } from '../poker/themes';
 import { ProfileService } from '../poker/profile.service';
 import { SoundService } from '../poker/sound.service';
 
@@ -26,7 +27,7 @@ export const APP_NAME = 'Poker Pros';
   template: `
     <app-remote-audio />
     @if (game.state(); as s) {
-      <div class="layout">
+      <div class="layout" [style]="themeVars()">
         <div class="main">
           <header>
             <div class="title hide-sm">♠ {{ appName }}</div>
@@ -37,6 +38,7 @@ export const APP_NAME = 'Poker Pros';
             </button>
             <div class="meta hide-sm">
               @if (s.phase === 'playing') { Hand #{{ s.handNumber }} · } Blinds \${{ s.settings.smallBlind }}/\${{ s.settings.bigBlind }}
+              · <span [title]="theme().name">{{ theme().icon }} {{ theme().holiday ? theme().name : '' }}</span>
             </div>
             <div class="spacer"></div>
             @if (s.phase === 'playing') {
@@ -84,8 +86,17 @@ export const APP_NAME = 'Poker Pros';
           @if (game.error() || media.error(); as msg) { <div class="toast">{{ msg }}</div> }
 
           <div class="table-wrap">
+            @if (decorations().length) {
+              <div class="decor" aria-hidden="true">
+                @for (d of decorations(); track $index) {
+                  <span [class]="theme().motion" [style.left.%]="d.x" [style.top.%]="d.y" [style.font-size.px]="d.size"
+                        [style.animation-delay.s]="d.delay" [style.animation-duration.s]="d.duration">{{ d.emoji }}</span>
+                }
+              </div>
+            }
             <div class="table">
               <div class="felt">
+                @if (theme().emblem) { <div class="emblem" aria-hidden="true">{{ theme().emblem }}</div> }
                 <div class="center">
                   @if (s.phase === 'lobby') {
                     <div class="waiting">
@@ -211,6 +222,20 @@ export const APP_NAME = 'Poker Pros';
                   {{ s.paused ? '▶ Resume game' : '⏸ Pause game' }}
                 </button>
               }
+              <h3>Table theme</h3>
+              <p class="muted">Changes the board for everyone at the table.</p>
+              <div class="themes">
+                <button class="swatch" [class.sel]="s.settings.theme === autoId" (click)="game.setTheme(autoId)" title="Follows holidays automatically">
+                  <span class="dot-felt auto">✨</span><span class="t-name">Auto</span>
+                  <span class="t-sub">{{ autoLabel() }}</span>
+                </button>
+                @for (t of themes; track t.id) {
+                  <button class="swatch" [class.sel]="s.settings.theme === t.id" (click)="game.setTheme(t.id)" [title]="t.name">
+                    <span class="dot-felt" [style.background]="'radial-gradient(circle, ' + t.felt[0] + ', ' + t.felt[2] + ')'" [style.border-color]="t.rail">{{ t.icon }}</span>
+                    <span class="t-name">{{ t.name }}</span>
+                  </button>
+                }
+              </div>
               <h3>Reset chips &amp; restart</h3>
               <p class="muted">Gives every player a fresh stack and returns to the lobby. Use it once everyone has joined, then press <b>Deal the cards</b>.</p>
               <div class="grid">
@@ -238,7 +263,20 @@ export const APP_NAME = 'Poker Pros';
   `,
   styles: [`
     :host { display: block; height: 100dvh; }
-    .layout { display: flex; height: 100%; }
+    .layout { display: flex; height: 100%; background: var(--page-bg, transparent); transition: background .6s; }
+    .emblem { position: absolute; inset: 0; display: grid; place-items: center; font-size: min(34cqh, 22cqw); opacity: .09; pointer-events: none; filter: grayscale(.2); }
+    .center { position: relative; z-index: 1; }
+    /* Theme decorations drifting behind the table. */
+    .decor { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+    .decor span { position: absolute; opacity: .5; will-change: transform; animation-timing-function: linear; animation-iteration-count: infinite; }
+    .decor .fall { top: -8% !important; animation-name: fall; }
+    .decor .rise { top: 105% !important; animation-name: rise; }
+    .decor .float { animation-name: drift; animation-timing-function: ease-in-out; animation-direction: alternate; }
+    @keyframes fall { from { transform: translate(0, 0) rotate(0); } to { transform: translate(6vw, 115cqh) rotate(220deg); } }
+    @keyframes rise { from { transform: translate(0, 0); opacity: 0; } 15% { opacity: .55; } to { transform: translate(-4vw, -118cqh); opacity: 0; } }
+    @keyframes drift { from { transform: translate(-2vw, 0) scale(.9); opacity: .25; } to { transform: translate(2vw, -6cqh) scale(1.1); opacity: .6; } }
+    @media (prefers-reduced-motion: reduce) { .decor span { animation: none !important; } }
+    .table-wrap { container-type: size; }
     .main { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 6px 10px 4px; position: relative; }
     header { display: flex; align-items: center; gap: 8px; }
     .title { font-size: 19px; font-weight: 800; color: #fff; white-space: nowrap; }
@@ -289,9 +327,10 @@ export const APP_NAME = 'Poker Pros';
     }
     .felt {
       position: absolute; inset: 15% 10%; border-radius: 999px;
-      background: radial-gradient(ellipse at center, #3a8b5c 0%, #1f6b40 55%, #154d2e 100%);
-      border: clamp(6px, 1.4cqmin, 16px) solid #4a2f1e;
-      box-shadow: inset 0 0 40px rgba(0,0,0,.6), 0 0 0 4px #2a1a10, 0 20px 50px rgba(0,0,0,.6);
+      background: radial-gradient(ellipse at center, var(--felt-1, #3a8b5c) 0%, var(--felt-2, #1f6b40) 55%, var(--felt-3, #154d2e) 100%);
+      border: clamp(6px, 1.4cqmin, 16px) solid var(--rail, #4a2f1e);
+      box-shadow: inset 0 0 40px rgba(0,0,0,.6), 0 0 0 4px var(--rail-edge, #2a1a10), 0 20px 50px rgba(0,0,0,.6);
+      transition: background .6s, border-color .6s;
       display: grid; place-items: center;
     }
     .center { display: flex; flex-direction: column; align-items: center; gap: clamp(6px, 1.5cqh, 16px); text-align: center; }
@@ -302,7 +341,7 @@ export const APP_NAME = 'Poker Pros';
     .start.full { width: 100%; margin-top: 12px; }
     .muted { color: #a99fd0; font-size: 13px; }
     .pot {
-      display: flex; gap: 14px; background: rgba(0,0,0,.45); color: #ffd54a; font-weight: 900;
+      display: flex; gap: 14px; background: rgba(0,0,0,.45); color: var(--accent, #ffd54a); font-weight: 900;
       padding: .25em .9em; border-radius: 999px; font-size: clamp(20px, 4.4cqh, 40px);
       box-shadow: inset 0 0 0 2px rgba(255,213,74,.35); text-shadow: 0 2px 6px rgba(0,0,0,.5);
     }
@@ -315,7 +354,7 @@ export const APP_NAME = 'Poker Pros';
       color: rgba(255,255,255,.35); border-top: 2px solid rgba(255,255,255,.18); padding-top: 3px; width: 100%; text-align: center;
     }
     .street.dealt .street-label { color: rgba(255,255,255,.75); border-color: rgba(255,255,255,.45); }
-    .street.current .street-label { color: #ffd54a; border-color: #ffd54a; }
+    .street.current .street-label { color: var(--accent, #ffd54a); border-color: var(--accent, #ffd54a); }
     .paused { position: absolute; inset: 0; border-radius: 999px; background: rgba(8,5,20,.72); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #fff; z-index: 3; }
     .paused .big { font-size: clamp(20px, 4.5cqh, 38px); font-weight: 900; }
     .slot { width: var(--card-w); height: calc(var(--card-w) * 1.42); border-radius: calc(var(--card-w) * .12); border: 2px dashed rgba(255,255,255,.18); }
@@ -344,6 +383,15 @@ export const APP_NAME = 'Poker Pros';
     .modal { width: min(420px, 100%); max-height: calc(100dvh - 32px); overflow-y: auto; background: #161127; border: 1px solid #3c3360; border-radius: 16px; padding: 20px; box-shadow: 0 30px 60px rgba(0,0,0,.6); color: #e8e4ff; }
     .modal h2 { margin: 0 0 6px; font-size: 18px; }
     .modal h3 { margin: 16px 0 2px; font-size: 15px; }
+    .modal { width: min(520px, 100%); }
+    .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 8px; margin-top: 8px; }
+    .swatch { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px; border-radius: 10px; border: 2px solid transparent; background: #0e0b1a; color: #e8e4ff; cursor: pointer; }
+    .swatch:hover { background: #221b3a; }
+    .swatch.sel { border-color: #a78bfa; background: #2c2547; }
+    .dot-felt { width: 42px; height: 42px; border-radius: 50%; border: 4px solid #4a2f1e; display: grid; place-items: center; font-size: 18px; box-shadow: 0 2px 6px rgba(0,0,0,.5); }
+    .dot-felt.auto { background: conic-gradient(#b91c1c, #f59e0b, #16a34a, #2563eb, #7c3aed, #b91c1c); border-color: #e5e7eb; }
+    .t-name { font-size: 11px; font-weight: 700; text-align: center; line-height: 1.2; }
+    .t-sub { font-size: 10px; color: #a99fd0; text-align: center; }
     .pause-btn.alt { background: #2c2547; border-color: #3c3360; }
     .hist-link { background: #2c2547; border: 1px solid #3c3360; color: #fff; border-radius: 8px; padding: 8px; font-weight: 700; cursor: pointer; margin-bottom: 6px; }
     .pause-btn { width: 100%; margin-top: 8px; padding: 12px; border-radius: 10px; border: 1px solid #f59e0b; background: #78350f; color: #fff; font-weight: 800; font-size: 15px; cursor: pointer; }
@@ -433,6 +481,46 @@ export class TableComponent {
       };
     });
   });
+
+  readonly themes = THEMES;
+  readonly autoId = AUTO_THEME;
+
+  /** The table's theme ("auto" resolves to today's holiday, or the classic board). */
+  theme = computed(() => resolveTheme(this.game.state()?.settings.theme));
+
+  /** Theme colours as CSS variables (felt, rail, page, card backs, accent). */
+  themeVars = computed(() => {
+    const t = this.theme();
+    return {
+      '--felt-1': t.felt[0], '--felt-2': t.felt[1], '--felt-3': t.felt[2],
+      '--rail': t.rail, '--rail-edge': t.railEdge, '--page-bg': t.page,
+      '--card-back-a': t.cardBack[0], '--card-back-b': t.cardBack[1], '--accent': t.accent,
+    };
+  });
+
+  /** Fixed pseudo-random layout of background decorations for the current theme. */
+  decorations = computed(() => {
+    const t = this.theme();
+    if (!t.decorations.length || t.motion === 'none') return [];
+    const count = t.motion === 'float' ? 12 : 16;
+    return Array.from({ length: count }, (_, i) => {
+      const r = (n: number) => ((Math.sin((i + 1) * 9301 + n * 49297) + 1) / 2) % 1;
+      return {
+        emoji: t.decorations[i % t.decorations.length],
+        x: r(1) * 100,
+        y: r(2) * 90,
+        size: 14 + r(3) * 18,
+        delay: -r(4) * 20,
+        duration: (t.motion === 'float' ? 5 : 12) + r(5) * 10,
+      };
+    });
+  });
+
+  /** What "Auto" would show today. */
+  autoLabel(): string {
+    const id = holidayThemeFor();
+    return id ? `now: ${findTheme(id).name}` : 'holidays';
+  }
 
   /** Plain-English description of your current hand, when the hand helper is on. */
   myHand = computed(() => {

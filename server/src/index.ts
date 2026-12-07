@@ -161,6 +161,10 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
     const err = room && memberId ? room.pause(memberId, !!paused) : 'Not in a room';
     if (err) socket.emit('room:error', err);
   });
+  socket.on('admin:theme', theme => {
+    const err = room && memberId ? room.setTheme(memberId, String(theme ?? '')) : 'Not in a room';
+    if (err) socket.emit('room:error', err);
+  });
   socket.on('profile:update', p => room && memberId && p && room.updateProfile(memberId, p));
   socket.on('admin:reset', changes => {
     const err = room && memberId ? room.reset(memberId, changes ?? {}) : 'Not in a room';

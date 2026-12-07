@@ -34,7 +34,7 @@ import { Card } from '../poker/models';
     .suit { position: absolute; top: 30%; left: 10%; font-size: .24em; line-height: 1; }
     .pip { position: absolute; bottom: 5%; right: 8%; font-size: .55em; line-height: 1; }
     .back {
-      background: repeating-linear-gradient(45deg, #6c3cc4 0 6px, #5a2fae 6px 12px);
+      background: repeating-linear-gradient(45deg, var(--card-back-a, #6c3cc4) 0 6px, var(--card-back-b, #5a2fae) 6px 12px);
       border: calc(var(--w) * .05) solid #fff;
     }
     @keyframes deal { from { transform: translateY(-30px) scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }

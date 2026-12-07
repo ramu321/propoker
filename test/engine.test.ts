@@ -1,6 +1,7 @@
 // Run with: npx tsx test/engine.test.ts
 import assert from 'node:assert/strict';
 import { describeHand, evaluateHand, HandCategory } from '../src/app/poker/hand-evaluator';
+import { holidayThemeFor, resolveTheme } from '../src/app/poker/themes';
 import { PokerEngine } from '../src/app/poker/poker-engine';
 import { Card, PlayerAction } from '../src/app/poker/models';
 
@@ -118,4 +119,27 @@ console.log('✓ evaluator');
   assert.equal(d('Qh Qd Qc 4s 9h'), 'Three of a Kind: Queens');
   assert.equal(d('Ah 9d 7c 4s 2h'), 'High Card: Ace');
   console.log('✓ hand descriptions');
+}
+
+// ---- holiday themes by date
+{
+  const on = (y: number, m: number, d: number) => holidayThemeFor(new Date(y, m - 1, d));
+  assert.equal(on(2026, 12, 24), 'christmas');
+  assert.equal(on(2026, 12, 31), 'newyear');
+  assert.equal(on(2027, 1, 1), 'newyear');
+  assert.equal(on(2026, 11, 8), 'diwali');
+  assert.equal(on(2026, 11, 26), 'thanksgiving'); // 4th Thursday of Nov 2026
+  assert.equal(on(2027, 10, 30), 'diwali', 'Diwali (Oct 29, 2027) wins over Halloween');
+  assert.equal(on(2027, 10, 31), 'halloween');
+  assert.equal(on(2027, 2, 14), 'valentine');
+  assert.equal(on(2027, 2, 6), 'lunarnewyear');
+  assert.equal(on(2027, 3, 22), 'holi');
+  assert.equal(on(2027, 3, 17), 'stpatrick');
+  assert.equal(on(2027, 3, 28), 'easter');
+  assert.equal(on(2027, 7, 4), 'july4');
+  assert.equal(on(2026, 12, 6), 'hanukkah');
+  assert.equal(on(2027, 6, 10), null);
+  assert.equal(resolveTheme('auto', new Date(2027, 5, 10)).id, 'classic');
+  assert.equal(resolveTheme('midnight').id, 'midnight');
+  console.log('✓ holiday themes by date');
 }

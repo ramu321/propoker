@@ -136,6 +136,8 @@ export class GameService {
   }
 
   start(): void { this.socket.emit('game:start'); }
+  /** Any player can change the table theme ("auto" or a theme id). */
+  setTheme(theme: string): void { this.socket.emit('admin:theme', theme); }
   /** Any player can pause / resume. */
   pause(paused: boolean): void { this.socket.emit('admin:pause', paused); }
   updateProfile(p: ProfileUpdate): void { if (this.state()) this.socket.emit('profile:update', p); }

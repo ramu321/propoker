@@ -44,6 +44,7 @@ To play from phones/laptops on the **same Wi-Fi**, see "Camera/mic need HTTPS" b
 - Real card and chip sounds (Casino Audio by Kenney.nl, CC0) for deal, call, bet, raise, re-raise, all-in, fold, flop, turn, river and wins, plus optional spoken callouts. See `public/sounds/`
 - Show my cards: after a hand ends (before the next deal), players who folded, or who won without a showdown, can reveal their hole cards to the table. Shown cards are saved in the hand history
 - Pause/resume: the turn clock freezes and no new hand is dealt until someone resumes
+- Table themes for everyone at the table (Admin → Table theme): Classic Green, Midnight Blue, Royal Purple, Casino Red, Charcoal, plus holiday boards: Christmas, New Year, Lunar New Year, Valentine's, Holi, St. Patrick's, Easter, 4th of July, Halloween, Diwali, Thanksgiving, Hanukkah. **Auto** (default) switches to the holiday theme around each holiday. Permanent rooms remember the choice
 - Board labelled Flop / Turn / River, with the current street highlighted
 - Hand helper (on by default, per player): shows your current best hand, e.g. "Two Pair · Kings and 7s". Toggle it in the 🔊 menu
 - Table chat and a hand-history log
