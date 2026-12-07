@@ -3,14 +3,13 @@ import { EventKind } from './models';
 import { TableView } from './protocol';
 
 /** Words spoken for each event when voice callouts are on. */
+/** Player actions only — the flop, turn and river are not announced. */
 const CALLOUTS: Partial<Record<EventKind, string>> = {
   fold: 'Fold',
+  call: 'Call',
   raise: 'Raise',
   reraise: 'Re-raise',
   allin: 'All in',
-  flop: 'Flop',
-  turn: 'Turn',
-  river: 'River',
 };
 
 export type SoundKey = EventKind | 'yourTurn';
@@ -33,6 +32,10 @@ export class SoundService {
   private lastLogId = 0;
   private roomId = '';
   private wasMyTurn = false;
+  /** Log entries already handled in this tab. */
+  private played = new Set<string>();
+  private lastWords = '';
+  private lastWordsAt = 0;
 
   constructor() {
     // Browsers only allow audio after a user gesture; unlock on the first tap/click.
@@ -75,7 +78,8 @@ export class SoundService {
     for (const entry of fresh.slice(-4)) {
       const kind = entry.kind!;
       const mine = entry.playerId === view.youId;
-      setTimeout(() => this.play(kind, mine), delay);
+      const key = `${view.roomId}:${entry.id}`;
+      setTimeout(() => void this.claim(key).then(first => first && this.play(kind, mine)), delay);
       delay += kind === 'flop' ? 450 : 160;
     }
 
@@ -242,9 +246,43 @@ export class SoundService {
     src.start(t);
   }
 
+  /**
+   * Each table event should be heard once per computer. If the table is open in two tabs or
+   * windows (e.g. testing as two players), only the first tab to claim the event plays it.
+   */
+  private claim(key: string): Promise<boolean> {
+    if (this.played.has(key)) return Promise.resolve(false);
+    this.played.add(key);
+    if (this.played.size > 500) this.played.clear();
+
+    const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+    if (locks?.request) {
+      return new Promise<boolean>(resolve => {
+        locks
+          .request(`poker-sound:${key}`, { ifAvailable: true }, async lock => {
+            resolve(!!lock);
+            // Hold the lock briefly so a slower tab sees it as taken.
+            if (lock) await new Promise(r => setTimeout(r, 3000));
+          })
+          .catch(() => resolve(true));
+      });
+    }
+    // Fallback for browsers without the Web Locks API.
+    try {
+      if (localStorage.getItem('poker:lastSound') === key) return Promise.resolve(false);
+      localStorage.setItem('poker:lastSound', key);
+    } catch { /* ignore */ }
+    return Promise.resolve(true);
+  }
+
   private say(words: string): void {
     if (typeof speechSynthesis === 'undefined') return;
-    speechSynthesis.cancel(); // keep callouts snappy instead of queueing
+    // Never repeat the same word back-to-back.
+    const now = Date.now();
+    if (words === this.lastWords && now - this.lastWordsAt < 800) return;
+    this.lastWords = words;
+    this.lastWordsAt = now;
+    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(words);
     u.rate = 1.15;
     u.volume = 0.9;
