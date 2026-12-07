@@ -14,8 +14,8 @@ const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', '🐙',
     <div class="lobby">
       <div class="panel">
         <div class="logo">♠ ♥ ♣ ♦</div>
-        <h1>Texas Hold'em</h1>
-        <p>Poker night with friends — with voice &amp; video.</p>
+        <h1>Poker Pros</h1>
+        <p>Texas Hold'em with friends — with voice &amp; video.</p>
 
         <div class="tabs">
           <button [class.active]="mode() === 'join'" (click)="mode.set('join')">Join a table</button>
@@ -37,19 +37,16 @@ const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', '🐙',
           </label>
         } @else {
           <div class="row">
-            <label>Blinds
+            <label>Blinds (SB / BB)
               <select [(ngModel)]="blindLevel">
-                @for (b of blinds; track $index) { <option [ngValue]="$index">{{ b[0] }} / {{ b[1] }}</option> }
+                @for (b of blinds; track $index) { <option [ngValue]="$index">\${{ b[0] }} / \${{ b[1] }}</option> }
               </select>
             </label>
-            <label>Buy-in
-              <select [(ngModel)]="buyIn">
-                <option [ngValue]="50">50 BB</option>
-                <option [ngValue]="100">100 BB</option>
-                <option [ngValue]="200">200 BB</option>
-              </select>
+            <label>Buy-in ($)
+              <input type="number" [min]="minBuyIn()" step="1" [(ngModel)]="buyIn" />
             </label>
           </div>
+          <div class="hint">= {{ buyInBB() }} big blinds{{ buyIn < minBuyIn() ? ' — minimum is $' + minBuyIn() : '' }}</div>
           <label>Time to act
             <select [(ngModel)]="turnSeconds">
               <option [ngValue]="20">20 sec</option>
@@ -95,6 +92,7 @@ const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', '🐙',
     .go { margin-top: 6px; padding: 14px; border: 0; border-radius: 10px; font: 800 16px system-ui; color: #fff; cursor: pointer;
       background: linear-gradient(135deg, #7c4dff, #5a2fae); }
     .go:disabled { opacity: .55; cursor: default; }
+    .hint { color: #a99fd0; font-size: 12px; margin-top: -6px; }
     .err { color: #fca5a5; font-size: 13px; text-align: center; }
     .muted { color: #a99fd0; font-size: 12px; text-align: center; }
   `],
@@ -104,15 +102,15 @@ export class LobbyComponent {
   private media = inject(MediaService);
 
   readonly avatars = AVATARS;
-  readonly blinds = [[5, 10], [10, 20], [25, 50], [50, 100]];
+  readonly blinds = [[1, 2], [2, 5], [5, 10], [10, 20], [25, 50], [50, 100]];
   mode = signal<'join' | 'create'>('create');
   busy = signal(false);
 
   name = localStorage.getItem('poker:name') ?? '';
   avatar = localStorage.getItem('poker:avatar') ?? AVATARS[0];
   code = '';
-  blindLevel = 1;
-  buyIn = 100;
+  blindLevel = 0; // $1 / $2
+  buyIn = 200;
   turnSeconds = 30;
   useCam = true;
   useMic = true;
@@ -125,6 +123,14 @@ export class LobbyComponent {
     }
   }
 
+  minBuyIn(): number {
+    return this.blinds[this.blindLevel][1] * 10;
+  }
+
+  buyInBB(): number {
+    return Math.floor((Number(this.buyIn) || 0) / this.blinds[this.blindLevel][1]);
+  }
+
   async go(): Promise<void> {
     this.busy.set(true);
     localStorage.setItem('poker:name', this.name.trim());
@@ -133,10 +139,11 @@ export class LobbyComponent {
     if (this.useCam || this.useMic) await this.media.start(this.useCam, this.useMic);
 
     const [sb, bb] = this.blinds[this.blindLevel];
+    const startingChips = Math.max(this.minBuyIn(), Math.floor(Number(this.buyIn) || bb * 100));
     const ok = this.mode() === 'join'
       ? await this.game.join(this.code, this.name.trim(), this.avatar)
       : await this.game.createRoom(this.name.trim(), this.avatar, {
-          smallBlind: sb, bigBlind: bb, startingChips: bb * this.buyIn, turnSeconds: this.turnSeconds,
+          smallBlind: sb, bigBlind: bb, startingChips, turnSeconds: this.turnSeconds,
         });
     if (!ok) this.media.stop();
     this.busy.set(false);

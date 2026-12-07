@@ -12,7 +12,7 @@ import { VideoTileComponent } from './video-tile.component';
   template: `
     <div class="seat" [class.turn]="isTurn()" [class.folded]="player().folded && handActive()"
          [class.out]="player().sittingOut" [class.winner]="isWinner()" [class.me]="isMe()"
-         [class.offline]="!player().connected">
+         [class.offline]="!player().connected" [class.cards-left]="cardsLeft() && !isMe()">
       <div class="tile" [class.has-video]="showVideo()">
         @if (showVideo()) {
           <app-video-tile [stream]="stream()" [mirror]="isMe()" />
@@ -49,25 +49,28 @@ import { VideoTileComponent } from './video-tile.component';
     :host { position: absolute; transform: translate(-50%, -50%); z-index: 2; }
     .seat { display: flex; flex-direction: column; align-items: center; position: relative; transition: opacity .3s; }
     .seat.folded, .seat.out, .seat.offline { opacity: .5; }
+    /* Sizes come from --seat-w / --card-w-* defined on the table so seats scale with the screen. */
     .tile {
-      position: relative; width: 110px; height: 82px; border-radius: 14px; overflow: visible;
+      --sw: var(--seat-w, 110px);
+      position: relative; width: var(--sw); height: calc(var(--sw) * .75); border-radius: calc(var(--sw) * .12); overflow: visible;
       display: grid; place-items: center; background: #2c2547; border: 2px solid #3c3360;
       box-shadow: 0 4px 14px rgba(0,0,0,.5); transition: border-color .2s, box-shadow .2s;
     }
-    .tile.has-video app-video-tile { border-radius: 12px; overflow: hidden; }
-    .me .tile { width: 132px; height: 98px; }
+    .tile.has-video app-video-tile { border-radius: calc(var(--sw) * .11); overflow: hidden; }
+    .me .tile { --sw: calc(var(--seat-w, 110px) * 1.2); }
     .turn .tile { border-color: #ffd54a; box-shadow: 0 0 16px rgba(255,213,74,.7); }
     .winner .tile { border-color: #4ade80; box-shadow: 0 0 22px rgba(74,222,128,.9); }
-    .avatar { font-size: 40px; }
+    .avatar { font-size: calc(var(--sw) * .38); }
     .status { position: absolute; top: 4px; left: 6px; font-size: 13px; }
-    .cards { position: absolute; bottom: -14px; right: -26px; display: flex; gap: 2px; }
-    .me .cards { right: -60px; bottom: -8px; }
+    .cards { position: absolute; bottom: -12%; right: calc(var(--card-w-small, 42px) * -1.1); display: flex; gap: 2px; }
+    .cards-left .cards { right: auto; left: calc(var(--card-w-small, 42px) * -1.1); }
+    .me .cards { --card-w: var(--card-w-me, 64px); right: calc(var(--card-w-me, 64px) * -1.6); bottom: -6%; }
     .plate {
-      position: relative; margin-top: 6px; text-align: center; min-width: 110px;
+      position: relative; margin-top: 6px; text-align: center; min-width: var(--seat-w, 110px);
       background: rgba(20,16,36,.92); border: 1px solid #3c3360; border-radius: 10px; padding: 3px 10px;
     }
-    .name { font-weight: 600; font-size: 12px; color: #fff; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .chips { font-size: 13px; color: #ffd54a; font-weight: 700; }
+    .name { font-weight: 600; font-size: clamp(11px, calc(var(--seat-w, 110px) * .11), 15px); color: #fff; max-width: calc(var(--seat-w, 110px) * 1.2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chips { font-size: clamp(12px, calc(var(--seat-w, 110px) * .12), 17px); color: #ffd54a; font-weight: 700; }
     .badge {
       position: absolute; top: -10px; width: 20px; height: 20px; border-radius: 50%;
       display: grid; place-items: center; font: 800 10px system-ui; box-shadow: 0 2px 4px rgba(0,0,0,.5);
@@ -75,23 +78,20 @@ import { VideoTileComponent } from './video-tile.component';
     .dealer { left: -8px; background: #fff; color: #111; }
     .blind { left: 14px; background: #3b82f6; color: #fff; font-size: 8px; }
     .host { right: -8px; background: #7c4dff; color: #fff; }
-    .timer { width: 100px; height: 4px; margin-top: 4px; background: rgba(255,255,255,.15); border-radius: 2px; overflow: hidden; }
+    .timer { width: var(--seat-w, 100px); height: 4px; margin-top: 4px; background: rgba(255,255,255,.15); border-radius: 2px; overflow: hidden; }
     .timer div { height: 100%; background: #ffd54a; transition: width .25s linear; }
     .timer div.low { background: #ef4444; }
     .action { position: absolute; bottom: -22px; padding: 2px 10px; border-radius: 10px; font-size: 11px; font-weight: 700; background: #6c3cc4; color: #fff; white-space: nowrap; }
     .action.fold { background: #555; }
     .hand-name { position: absolute; top: -20px; background: #4ade80; color: #062; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 8px; white-space: nowrap; }
-    @media (max-width: 700px) {
-      .tile { width: 74px; height: 56px; } .me .tile { width: 96px; height: 72px; }
-      .avatar { font-size: 28px; } .plate { min-width: 74px; padding: 2px 6px; }
-      .cards { right: -18px; } .me .cards { right: -44px; }
-    }
   `],
 })
 export class SeatComponent {
   player = input.required<PublicPlayer>();
   stream = input<MediaStream | null>(null);
   isMe = input(false);
+  /** Seats on the right half put their cards on the inner (left) side so they stay on screen. */
+  cardsLeft = input(false);
   isHost = input(false);
   isTurn = input(false);
   isDealer = input(false);

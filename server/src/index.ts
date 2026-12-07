@@ -121,6 +121,10 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
   });
 
   socket.on('game:rebuy', () => room && memberId && room.rebuy(memberId));
+  socket.on('admin:reset', changes => {
+    const err = room && memberId ? room.reset(memberId, changes ?? {}) : 'Not in a room';
+    if (err) socket.emit('room:error', err);
+  });
   socket.on('chat:send', text => room && memberId && room.sendChat(memberId, String(text ?? '')));
   socket.on('media:state', state => room && memberId && room.setMedia(memberId, state));
 

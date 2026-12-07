@@ -10,6 +10,8 @@ import { CardComponent } from './card.component';
 import { RemoteAudioComponent } from './remote-audio.component';
 import { SeatComponent } from './seat.component';
 
+export const APP_NAME = 'Poker Pros';
+
 @Component({
   selector: 'app-table',
   standalone: true,
@@ -21,22 +23,27 @@ import { SeatComponent } from './seat.component';
       <div class="layout">
         <div class="main">
           <header>
-            <div class="title">♠ <span class="hide-sm">Hold'em Night</span></div>
+            <div class="title">♠ <span class="hide-sm">{{ appName }}</span></div>
             <button class="code" (click)="copyInvite()" title="Copy invite link">
-              Room <b>{{ s.roomId }}</b> · {{ copied() ? 'Link copied!' : 'Invite 🔗' }}
+              <b>{{ s.roomId }}</b> · {{ copied() ? 'Copied!' : 'Invite 🔗' }}
             </button>
             <div class="meta hide-sm">
-              @if (s.phase === 'playing') { Hand #{{ s.handNumber }} · } Blinds {{ s.settings.smallBlind }}/{{ s.settings.bigBlind }}
+              @if (s.phase === 'playing') { Hand #{{ s.handNumber }} · } Blinds \${{ s.settings.smallBlind }}/\${{ s.settings.bigBlind }}
             </div>
             <div class="spacer"></div>
+            @if (game.isHost()) {
+              <button class="pill admin" (click)="openAdmin()" title="Host controls">⚙<span class="hide-sm"> Admin</span></button>
+            }
             <button class="round" [class.off]="!media.micOn()" (click)="media.toggleMic()" [title]="media.micOn() ? 'Mute' : 'Unmute'">
               {{ media.micOn() ? '🎙️' : '🔇' }}
             </button>
             <button class="round" [class.off]="!media.camOn()" (click)="media.toggleCam()" [title]="media.camOn() ? 'Camera off' : 'Camera on'">
               {{ media.camOn() ? '📹' : '🚫' }}
             </button>
-            <button class="round hide-lg" (click)="panelOpen.set(!panelOpen())" title="Chat">💬</button>
-            <button class="ghost" (click)="game.leave()">Leave</button>
+            <button class="round chat-btn" [class.active]="panelOpen()" (click)="togglePanel()" [title]="panelOpen() ? 'Hide chat' : 'Show chat'">
+              💬 @if (unread() > 0 && !panelOpen()) { <span class="dot">{{ unread() > 9 ? '9+' : unread() }}</span> }
+            </button>
+            <button class="ghost" (click)="game.leave()" title="Leave table">⏏<span class="hide-sm"> Leave</span></button>
           </header>
           @if (!game.connected()) { <div class="toast warn">Reconnecting…</div> }
           @if (game.error() || media.error(); as msg) { <div class="toast">{{ msg }}</div> }
@@ -49,6 +56,7 @@ import { SeatComponent } from './seat.component';
                     <div class="waiting">
                       <div class="big">{{ s.players.length }} / 9 seated</div>
                       <div>Share the invite link — friends join with code <b>{{ s.roomId }}</b></div>
+                      <div class="muted">Blinds \${{ s.settings.smallBlind }}/\${{ s.settings.bigBlind }} · Buy-in \${{ s.settings.startingChips.toLocaleString() }}</div>
                       @if (game.isHost()) {
                         <button class="start" [disabled]="s.players.length < 2" (click)="game.start()">
                           {{ s.players.length < 2 ? 'Waiting for a friend…' : 'Deal the cards' }}
@@ -80,7 +88,7 @@ import { SeatComponent } from './seat.component';
                 <app-seat
                   [style.left.%]="seat.x" [style.top.%]="seat.y"
                   [player]="seat.player" [stream]="seat.stream"
-                  [isMe]="seat.player.id === s.youId" [isHost]="seat.player.id === s.hostId"
+                  [isMe]="seat.player.id === s.youId" [cardsLeft]="seat.x > 55" [isHost]="seat.player.id === s.hostId"
                   [isTurn]="s.currentPlayerId === seat.player.id"
                   [isDealer]="s.phase === 'playing' && seat.index === s.dealerIndex"
                   [handActive]="s.phase === 'playing'"
@@ -109,11 +117,12 @@ import { SeatComponent } from './seat.component';
           </div>
         </div>
 
+        @if (panelOpen()) { <div class="scrim hide-lg" (click)="togglePanel()"></div> }
         <aside class="panel" [class.open]="panelOpen()">
           <div class="tabs">
             <button [class.active]="tab() === 'chat'" (click)="tab.set('chat')">Chat</button>
             <button [class.active]="tab() === 'log'" (click)="tab.set('log')">Hand log</button>
-            <button class="close hide-lg" (click)="panelOpen.set(false)">✕</button>
+            <button class="close" (click)="togglePanel()" title="Hide">✕</button>
           </div>
           <div class="entries" #scroller>
             @if (tab() === 'chat') {
@@ -131,47 +140,91 @@ import { SeatComponent } from './seat.component';
             </form>
           }
         </aside>
+
+        @if (adminOpen()) {
+          <div class="modal-scrim" (click)="adminOpen.set(false)">
+            <div class="modal" (click)="$event.stopPropagation()">
+              <h2>⚙ Host controls</h2>
+              <p class="muted">Reset gives every player a fresh stack and returns the table to the lobby.
+                Use it once everyone has joined, then press <b>Deal the cards</b>.</p>
+              <div class="grid">
+                <label>Small blind ($)<input type="number" min="1" [(ngModel)]="adminSb" /></label>
+                <label>Big blind ($)<input type="number" min="2" [(ngModel)]="adminBb" /></label>
+                <label class="wide">Buy-in for everyone ($)<input type="number" min="1" [(ngModel)]="adminBuyIn" /></label>
+              </div>
+              @if (s.phase === 'playing') {
+                <p class="warn-text">A hand is in progress. Resetting cancels it and returns all bets.</p>
+              }
+              <div class="actions">
+                <button class="ghost" (click)="adminOpen.set(false)">Cancel</button>
+                <button class="danger" (click)="confirmReset()">Reset chips &amp; restart</button>
+              </div>
+              @if (s.phase === 'lobby') {
+                <button class="start full" [disabled]="s.players.length < 2" (click)="game.start(); adminOpen.set(false)">
+                  Start game now ({{ s.players.length }} players)
+                </button>
+              }
+            </div>
+          </div>
+        }
       </div>
     }
   `,
   styles: [`
     :host { display: block; height: 100dvh; }
     .layout { display: flex; height: 100%; }
-    .main { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 10px 16px; position: relative; }
-    header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .title { font-size: 20px; font-weight: 800; color: #fff; }
+    .main { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 6px 10px 4px; position: relative; }
+    header { display: flex; align-items: center; gap: 8px; }
+    .title { font-size: 19px; font-weight: 800; color: #fff; white-space: nowrap; }
     .code { background: #2c2547; border: 1px solid #3c3360; color: #e8e4ff; border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
     .meta { color: #a99fd0; font-size: 13px; }
     .spacer { flex: 1; }
-    .round { width: 40px; height: 40px; border-radius: 50%; border: 1px solid #3c3360; background: #2c2547; font-size: 18px; cursor: pointer; }
+    .round, .pill { height: 38px; min-width: 38px; border-radius: 19px; border: 1px solid #3c3360; background: #2c2547; color: #fff; font-size: 17px; cursor: pointer; position: relative; padding: 0 9px; }
     .round.off { background: #7f1d1d; border-color: #b91c1c; }
+    .round.active { border-color: #7c4dff; }
+    .pill.admin { font-size: 14px; font-weight: 700; background: #3b2a6b; border-color: #7c4dff; }
+    .dot { position: absolute; top: -4px; right: -4px; background: #e11d48; color: #fff; font: 800 10px/16px system-ui; min-width: 16px; height: 16px; border-radius: 8px; padding: 0 3px; }
     .ghost { background: transparent; border: 1px solid #3c3360; color: #cfc6f5; padding: 8px 12px; border-radius: 8px; cursor: pointer; }
-    .toast { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); z-index: 10; background: #312a52; color: #fff; padding: 8px 16px; border-radius: 10px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.5); }
-    .toast.warn { background: #92400e; top: 100px; }
-    .table-wrap { flex: 1; display: grid; place-items: center; min-height: 0; }
-    .table { position: relative; width: min(100%, 1050px); aspect-ratio: 2 / 1.2; max-height: 100%; }
+    .toast { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 10; background: #312a52; color: #fff; padding: 8px 16px; border-radius: 10px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.5); }
+    .toast.warn { background: #92400e; top: 96px; }
+
+    /* The table fills every pixel left over by the header and action bar.
+       All sizes below are relative to the table box (container query units), so
+       hiding the chat or rotating a phone makes the board, cards and seats grow. */
+    .table-wrap { flex: 1; min-height: 0; position: relative; }
+    .table {
+      position: absolute; inset: 0; container-type: size;
+      --seat-w: clamp(64px, min(11cqw, 15cqh), 190px);
+      --card-w: clamp(40px, min(12.5cqw, 15cqh), 130px);
+      --card-w-small: clamp(24px, min(3.6cqw, 6.5cqh), 62px);
+      --card-w-me: clamp(34px, min(5.5cqw, 10cqh), 96px);
+    }
     .felt {
-      position: absolute; inset: 13% 10%; border-radius: 999px;
+      position: absolute; inset: 15% 10%; border-radius: 999px;
       background: radial-gradient(ellipse at center, #3a8b5c 0%, #1f6b40 55%, #154d2e 100%);
-      border: 14px solid #4a2f1e; box-shadow: inset 0 0 40px rgba(0,0,0,.6), 0 0 0 4px #2a1a10, 0 20px 50px rgba(0,0,0,.6);
+      border: clamp(6px, 1.4cqmin, 16px) solid #4a2f1e;
+      box-shadow: inset 0 0 40px rgba(0,0,0,.6), 0 0 0 4px #2a1a10, 0 20px 50px rgba(0,0,0,.6);
       display: grid; place-items: center;
     }
-    .center { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
-    .waiting { color: #e8f5ec; display: flex; flex-direction: column; gap: 8px; align-items: center; font-size: 14px; padding: 0 10px; }
-    .waiting .big { font-size: 22px; font-weight: 800; }
+    .center { display: flex; flex-direction: column; align-items: center; gap: clamp(6px, 1.5cqh, 16px); text-align: center; }
+    .waiting { color: #e8f5ec; display: flex; flex-direction: column; gap: 8px; align-items: center; font-size: clamp(13px, 2cqh, 17px); padding: 0 10px; }
+    .waiting .big { font-size: clamp(20px, 4cqh, 34px); font-weight: 800; }
     .start { margin-top: 6px; padding: 12px 26px; border: 0; border-radius: 12px; font: 800 16px system-ui; color: #fff; background: linear-gradient(135deg, #7c4dff, #5a2fae); cursor: pointer; }
     .start:disabled { opacity: .6; cursor: default; }
+    .start.full { width: 100%; margin-top: 12px; }
     .muted { color: #a99fd0; font-size: 13px; }
-    .pot { display: flex; gap: 10px; background: rgba(0,0,0,.35); color: #ffd54a; font-weight: 800; padding: 4px 14px; border-radius: 14px; font-size: 15px; }
-    .board { display: flex; gap: 6px; min-height: 82px; }
-    .slot { width: 58px; height: 82px; border-radius: 7px; border: 2px dashed rgba(255,255,255,.18); }
-    .banner { background: rgba(0,0,0,.55); color: #4ade80; font-weight: 800; padding: 6px 14px; border-radius: 10px; animation: pop .4s; }
-    .bet { position: absolute; transform: translate(-50%, -50%); z-index: 1; display: flex; align-items: center; gap: 4px; color: #fff; font-weight: 700; font-size: 13px; background: rgba(0,0,0,.4); padding: 2px 8px 2px 3px; border-radius: 12px; }
+    .pot { display: flex; gap: 10px; background: rgba(0,0,0,.35); color: #ffd54a; font-weight: 800; padding: 4px 16px; border-radius: 14px; font-size: clamp(14px, 2.6cqh, 24px); }
+    .board { display: flex; gap: clamp(4px, .8cqw, 12px); }
+    .slot { width: var(--card-w); height: calc(var(--card-w) * 1.42); border-radius: calc(var(--card-w) * .12); border: 2px dashed rgba(255,255,255,.18); }
+    .banner { background: rgba(0,0,0,.55); color: #4ade80; font-weight: 800; padding: 6px 14px; border-radius: 10px; animation: pop .4s; font-size: clamp(13px, 2.2cqh, 20px); max-width: 60cqw; }
+    .bet { position: absolute; transform: translate(-50%, -50%); z-index: 1; display: flex; align-items: center; gap: 4px; color: #fff; font-weight: 700; font-size: clamp(12px, 1.8cqh, 16px); background: rgba(0,0,0,.4); padding: 2px 8px 2px 3px; border-radius: 12px; }
     .chip { width: 16px; height: 16px; border-radius: 50%; background: radial-gradient(circle, #fff 30%, #e11d48 32%); border: 2px dashed #fff; }
-    .controls { display: flex; justify-content: center; padding: 8px 0 4px; min-height: 90px; }
+    .controls { display: flex; justify-content: center; padding: 4px 0 2px; min-height: 64px; }
     .rebuy { display: flex; gap: 14px; align-items: center; color: #fff; font-weight: 600; }
     .rebuy button { background: #16a34a; color: #fff; border: 0; border-radius: 10px; padding: 10px 18px; font-weight: 700; cursor: pointer; }
-    .panel { width: 300px; background: #120e20; border-left: 1px solid #2a2342; display: flex; flex-direction: column; }
+
+    .panel { width: 300px; flex-shrink: 0; background: #120e20; border-left: 1px solid #2a2342; display: none; flex-direction: column; }
+    .panel.open { display: flex; }
     .tabs { display: flex; border-bottom: 1px solid #2a2342; }
     .tabs button { flex: 1; background: none; border: 0; color: #a99fd0; padding: 12px; font-weight: 700; cursor: pointer; }
     .tabs button.active { color: #fff; box-shadow: inset 0 -2px #7c4dff; }
@@ -181,18 +234,32 @@ import { SeatComponent } from './seat.component';
     .msg b { color: #c4b5fd; margin-right: 4px; }
     .msg.mine b { color: #4ade80; }
     .chat-input { display: flex; gap: 6px; padding: 10px; border-top: 1px solid #2a2342; }
-    .chat-input input { flex: 1; padding: 9px; border-radius: 8px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; }
+    .chat-input input { flex: 1; padding: 9px; border-radius: 8px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; font-size: 16px; }
     .chat-input button { background: #7c4dff; border: 0; color: #fff; border-radius: 8px; padding: 0 14px; font-weight: 700; cursor: pointer; }
+
+    .modal-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(5,3,12,.7); display: grid; place-items: center; padding: 16px; }
+    .modal { width: min(420px, 100%); background: #161127; border: 1px solid #3c3360; border-radius: 16px; padding: 20px; box-shadow: 0 30px 60px rgba(0,0,0,.6); color: #e8e4ff; }
+    .modal h2 { margin: 0 0 6px; font-size: 18px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+    .grid .wide { grid-column: span 2; }
+    .grid label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: #cfc6f5; }
+    .grid input { padding: 10px; border-radius: 8px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; font-size: 16px; }
+    .warn-text { color: #fbbf24; font-size: 13px; }
+    .actions { display: flex; justify-content: flex-end; gap: 8px; }
+    .danger { background: #b91c1c; color: #fff; border: 0; border-radius: 8px; padding: 10px 16px; font-weight: 800; cursor: pointer; }
+
+    .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 19; }
     .hide-lg { display: none; }
     @media (max-width: 900px) {
-      .hide-lg { display: inline-block; }
+      .hide-lg { display: block; }
       .hide-sm { display: none; }
-      .panel { position: fixed; inset: auto 0 0 0; height: 55dvh; width: auto; z-index: 20; border-left: 0; border-top: 1px solid #2a2342; transform: translateY(100%); transition: transform .25s; }
+      .panel { display: flex; position: fixed; inset: auto 0 0 0; height: 55dvh; width: auto; z-index: 20; border-left: 0; border-top: 1px solid #2a2342; transform: translateY(100%); transition: transform .25s; }
       .panel.open { transform: none; }
-      .main { padding: 8px; }
-      .table { aspect-ratio: 1 / 1.25; width: 100%; }
-      .felt { inset: 14% 12%; border-width: 8px; }
-      .slot, .board app-card { transform: scale(.8); }
+      .main { padding: 4px 6px 2px; }
+      header { gap: 5px; }
+      .round, .pill { height: 34px; min-width: 34px; font-size: 15px; padding: 0 6px; }
+      .ghost { padding: 7px 9px; }
+      .felt { inset: 14% 13%; }
     }
     @keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
   `],
@@ -200,11 +267,23 @@ import { SeatComponent } from './seat.component';
 export class TableComponent {
   game = inject(GameService);
   media = inject(MediaService);
+  readonly appName = APP_NAME;
   scroller = viewChild<ElementRef<HTMLDivElement>>('scroller');
   copied = signal(false);
   tab = signal<'chat' | 'log'>('chat');
-  panelOpen = signal(false);
+  panelOpen = signal(this.initialPanelState());
+  adminOpen = signal(false);
   draft = '';
+  adminSb = 1;
+  adminBb = 2;
+  adminBuyIn = 200;
+
+  /** Highest chat message id the user has seen (for the unread badge). */
+  private seenChatId = signal(0);
+  unread = computed(() => {
+    const s = this.game.state();
+    return s ? s.chat.filter(m => m.id > this.seenChatId() && m.from !== s.youId).length : 0;
+  });
 
   /** Ticks 4×/sec so the turn timer bar animates smoothly. */
   private now = signal(Date.now());
@@ -216,7 +295,7 @@ export class TableComponent {
     return Math.max(0, Math.min(1, left / (s.settings.turnSeconds * 1000)));
   });
 
-  /** Seats around an ellipse, rotated so you are always at the bottom. */
+  /** Seats around an ellipse covering the whole table box, rotated so you are always at the bottom. */
   seats = computed(() => {
     const s = this.game.state();
     if (!s) return [];
@@ -224,8 +303,7 @@ export class TableComponent {
     const remote = this.media.remoteStreams();
     const n = s.players.length;
     const meIdx = Math.max(0, s.players.findIndex(p => p.id === s.youId));
-    const narrow = typeof window !== 'undefined' && window.innerWidth < 900;
-    const [rx, ry] = narrow ? [40, 44] : [45, 43];
+    const [rx, ry] = [42, 38];
     return s.players.map((player, index) => {
       const angle = Math.PI / 2 + ((index - meIdx) * 2 * Math.PI) / n;
       const cos = Math.cos(angle), sin = Math.sin(angle);
@@ -233,13 +311,13 @@ export class TableComponent {
         player, index,
         stream: player.id === s.youId ? local : remote[player.id] ?? null,
         x: 50 + rx * cos, y: 50 + ry * sin,
-        bx: 50 + rx * 0.62 * cos, by: 50 + ry * 0.58 * sin,
+        bx: 50 + rx * 0.66 * cos, by: 50 + ry * 0.6 * sin,
         winner: s.winners.find(w => w.playerId === player.id) ?? null,
       };
     });
   });
 
-  emptySlots = computed(() => Array(5 - (this.game.state()?.board.length ?? 0)));
+  emptySlots = computed(() => (this.game.state()?.phase === 'playing' ? Array(5 - (this.game.state()?.board.length ?? 0)) : []));
 
   banner = computed(() => {
     const s = this.game.state();
@@ -252,7 +330,7 @@ export class TableComponent {
   needsRebuy = computed(() => {
     const s = this.game.state();
     const inHand = !!s && ['preflop', 'flop', 'turn', 'river'].includes(s.street);
-    return !!this.game.me() && this.game.me()!.chips === 0 && !inHand;
+    return !!this.game.me() && this.game.me()!.chips === 0 && s?.phase === 'playing' && !inHand;
   });
 
   constructor() {
@@ -260,11 +338,40 @@ export class TableComponent {
     inject(DestroyRef).onDestroy(() => clearInterval(id));
 
     effect(() => {
-      this.game.state();
+      const s = this.game.state();
       this.tab();
+      // Reading chat while it's visible marks it as seen.
+      if (s && this.panelOpen() && this.tab() === 'chat') {
+        const last = s.chat[s.chat.length - 1]?.id ?? 0;
+        if (last > this.seenChatId()) this.seenChatId.set(last);
+      }
       const el = this.scroller()?.nativeElement;
       if (el) queueMicrotask(() => (el.scrollTop = el.scrollHeight));
     });
+  }
+
+  togglePanel(): void {
+    this.panelOpen.update(v => !v);
+    if (!this.isNarrow()) {
+      try { localStorage.setItem('poker:chatOpen', String(this.panelOpen())); } catch { /* ignore */ }
+    }
+  }
+
+  openAdmin(): void {
+    const s = this.game.state()!.settings;
+    this.adminSb = s.smallBlind;
+    this.adminBb = s.bigBlind;
+    this.adminBuyIn = s.startingChips;
+    this.adminOpen.set(true);
+  }
+
+  confirmReset(): void {
+    const sb = Math.max(1, Math.floor(+this.adminSb || 1));
+    const bb = Math.max(sb, 2, Math.floor(+this.adminBb || 2));
+    const buyIn = Math.max(bb * 10, Math.floor(+this.adminBuyIn || bb * 100));
+    if (!confirm(`Reset everyone to $${buyIn.toLocaleString()} with blinds $${sb}/$${bb}?`)) return;
+    this.game.resetTable({ smallBlind: sb, bigBlind: bb, startingChips: buyIn });
+    this.adminOpen.set(false);
   }
 
   sendChat(): void {
@@ -275,7 +382,7 @@ export class TableComponent {
   async copyInvite(): Promise<void> {
     const link = this.game.inviteLink();
     try {
-      if (navigator.share && window.innerWidth < 900) await navigator.share({ title: "Join my poker table", url: link });
+      if (navigator.share && this.isNarrow()) await navigator.share({ title: `Join my ${APP_NAME} table`, url: link });
       else await navigator.clipboard.writeText(link);
       this.copied.set(true);
       setTimeout(() => this.copied.set(false), 2000);
@@ -285,5 +392,14 @@ export class TableComponent {
   isWinningCard(c: Card): boolean {
     const s = this.game.state();
     return !!s?.winners.some(w => w.bestCards.some(b => b.rank === c.rank && b.suit === c.suit));
+  }
+
+  private isNarrow(): boolean {
+    return typeof window !== 'undefined' && window.innerWidth <= 900;
+  }
+
+  private initialPanelState(): boolean {
+    if (this.isNarrow()) return false;
+    try { return localStorage.getItem('poker:chatOpen') !== 'false'; } catch { return true; }
   }
 }

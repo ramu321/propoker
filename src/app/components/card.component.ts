@@ -18,26 +18,24 @@ import { Card } from '../poker/models';
     }
   `,
   styles: [`
-    :host { display: inline-block; }
+    /* Size comes from --card-w set by the parent (board, seat), so cards scale with the table. */
+    :host { display: inline-block; --w: var(--card-w, 58px); }
     .card {
-      width: 58px; height: 82px; border-radius: 7px; position: relative;
-      box-shadow: 0 3px 8px rgba(0,0,0,.45); user-select: none;
-      animation: deal .35s ease-out;
+      width: var(--w); height: calc(var(--w) * 1.42); border-radius: calc(var(--w) * .12); position: relative;
+      box-shadow: 0 3px 8px rgba(0,0,0,.45); user-select: none; font-size: var(--w);
+      animation: deal .35s ease-out; transition: transform .2s;
     }
-    .card.small { width: 42px; height: 60px; }
+    .card.small { --w: var(--card-w-small, 42px); width: var(--w); height: calc(var(--w) * 1.42); font-size: var(--w); }
     .face { background: linear-gradient(160deg, #fff, #ececec); color: #1b1b1b; }
     .face.red { color: #d42a2a; }
-    .face.highlight { box-shadow: 0 0 0 3px #ffd54a, 0 0 18px #ffd54a; transform: translateY(-6px); }
+    .face.highlight { box-shadow: 0 0 0 3px #ffd54a, 0 0 18px #ffd54a; transform: translateY(-8%); }
     .face.dim { filter: brightness(.55); }
-    .rank { position: absolute; top: 4px; left: 6px; font: 700 18px/1 system-ui, sans-serif; }
-    .suit { position: absolute; top: 23px; left: 6px; font-size: 14px; }
-    .pip { position: absolute; bottom: 4px; right: 6px; font-size: 30px; line-height: 1; }
-    .small .rank { font-size: 14px; top: 3px; left: 4px; }
-    .small .suit { top: 18px; left: 4px; font-size: 11px; }
-    .small .pip { font-size: 20px; right: 4px; }
+    .rank { position: absolute; top: 5%; left: 9%; font: 800 .32em/1 system-ui, sans-serif; letter-spacing: -.02em; }
+    .suit { position: absolute; top: 30%; left: 10%; font-size: .24em; line-height: 1; }
+    .pip { position: absolute; bottom: 5%; right: 8%; font-size: .55em; line-height: 1; }
     .back {
       background: repeating-linear-gradient(45deg, #6c3cc4 0 6px, #5a2fae 6px 12px);
-      border: 3px solid #fff;
+      border: calc(var(--w) * .05) solid #fff;
     }
     @keyframes deal { from { transform: translateY(-30px) scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
   `],

@@ -79,6 +79,40 @@ async function main() {
     console.log('✓ reconnect & grace period');
   }
 
+  // ---- admin reset mid-hand: fresh stacks, new blinds, back to lobby, can deal again
+  {
+    const { room, views } = makeRoom();
+    const a = room.join('sA', 'A', '')!;
+    const b = room.join('sB', 'B', '')!;
+    room.join('sC', 'C', '');
+    room.start(a.id);
+    const cur = room.engine.currentPlayer!.id;
+    room.act(cur, { type: 'raise', amount: 100 });
+    assert.equal(room.reset(b.id, {}), 'Only the host can reset the table');
+    assert.equal(room.reset(a.id, { smallBlind: 1, bigBlind: 2, startingChips: 500 }), null);
+    assert.equal(room.phase, 'lobby');
+    assert.equal(room.engine.isHandInProgress, false);
+    assert.ok(room.engine.players.every(p => p.chips === 500 && p.totalCommitted === 0));
+    const v = views.get('sB')!;
+    assert.equal(v.phase, 'lobby');
+    assert.deepEqual([v.settings.smallBlind, v.settings.bigBlind, v.settings.startingChips], [1, 2, 500]);
+    await sleep(20);
+    assert.equal(room.engine.handNumber, 0, 'no auto-deal after reset');
+    assert.equal(room.start(a.id), null);
+    assert.equal(room.engine.handNumber, 1);
+    assert.equal(room.engine.totalPot, 3, 'new blinds posted');
+    room.dispose();
+    console.log('✓ admin reset');
+  }
+
+  // ---- defaults & typed buy-in
+  {
+    assert.deepEqual(validateSettings({}), { bigBlind: 2, smallBlind: 1, startingChips: 200, turnSeconds: 30 });
+    assert.equal(validateSettings({ bigBlind: 2, startingChips: 750 }).startingChips, 750);
+    assert.equal(validateSettings({ bigBlind: 2, startingChips: 5 }).startingChips, 20, 'min 10 BB');
+    console.log('✓ $1/$2 defaults, custom buy-in');
+  }
+
   // ---- table full
   {
     const { room } = makeRoom();

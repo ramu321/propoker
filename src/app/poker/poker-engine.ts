@@ -83,6 +83,31 @@ export class PokerEngine {
     }
   }
 
+  /**
+   * Abort any hand in progress and give everyone a fresh stack (admin "reset & restart").
+   * Players who were leaving are removed; the button starts over.
+   */
+  resetTable(config: GameConfig): void {
+    this.config = { ...config };
+    this.players = this.players.filter(p => !this.leaving.has(p.id));
+    this.leaving.clear();
+    for (const p of this.players) {
+      Object.assign(p, {
+        chips: config.startingChips, holeCards: [], bet: 0, totalCommitted: 0,
+        folded: true, allIn: false, hasActed: false, sittingOut: false, lastAction: undefined,
+      });
+    }
+    this.board = [];
+    this.pots = [];
+    this.winners = [];
+    this.street = 'waiting';
+    this.dealerIndex = this.smallBlindIndex = this.bigBlindIndex = this.currentIndex = -1;
+    this.currentBet = 0;
+    this.minRaise = config.bigBlind;
+    this.handNumber = 0;
+    this.addLog(`— Table reset: everyone has ${config.startingChips}, blinds ${config.smallBlind}/${config.bigBlind} —`);
+  }
+
   rebuy(id: string): void {
     const p = this.find(id);
     if (p && p.chips === 0 && !this.isHandInProgress) {

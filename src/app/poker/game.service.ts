@@ -99,6 +99,8 @@ export class GameService {
   start(): void { this.socket.emit('game:start'); }
   act(action: PlayerAction): void { if (this.isMyTurn()) this.socket.emit('game:act', action); }
   rebuy(): void { this.socket.emit('game:rebuy'); }
+  /** Host only: new stacks (and optionally blinds), back to the lobby. */
+  resetTable(changes: Partial<RoomSettings>): void { this.socket.emit('admin:reset', changes); }
   chat(text: string): void { if (text.trim()) this.socket.emit('chat:send', text); }
 
   inviteLink(): string {

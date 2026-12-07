@@ -1,4 +1,4 @@
-# Texas Hold'em: Poker Night with Friends (Angular + Node)
+# Poker Pros: Texas Hold'em with Friends (Angular + Node)
 
 Real-time multiplayer No-Limit Texas Hold'em with **voice and video chat**, in the spirit of Kosmi.
 Create a table, share the link, and friends join with their camera and mic. No bots.

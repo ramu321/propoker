@@ -47,7 +47,7 @@ export class Room {
 
   constructor(
     readonly id: string,
-    readonly settings: RoomSettings,
+    public settings: RoomSettings,
     private transport: Transport,
     private timing: RoomTiming = DEFAULT_TIMING,
   ) {
@@ -143,6 +143,26 @@ export class Room {
       return (e as Error).message;
     }
     this.afterEngineChange();
+    return null;
+  }
+
+  /** Host only: stop play, give everyone a fresh stack, back to the lobby so the host can deal again. */
+  reset(memberId: string, changes: Partial<RoomSettings> = {}): string | null {
+    if (memberId !== this.hostId) return 'Only the host can reset the table';
+    this.settings = validateSettings({ ...this.settings, ...changes });
+    clearTimeout(this.turnTimer);
+    clearTimeout(this.nextHandTimer);
+    this.nextHandTimer = undefined;
+    this.turnFor = null;
+    this.turnDeadline = null;
+    this.phase = 'lobby';
+    this.engine.resetTable({
+      smallBlind: this.settings.smallBlind,
+      bigBlind: this.settings.bigBlind,
+      startingChips: this.settings.startingChips,
+    });
+    this.lastActivity = Date.now();
+    this.broadcast();
     return null;
   }
 
@@ -286,11 +306,13 @@ export function newRoomCode(existing: Set<string>): string {
 }
 
 export function validateSettings(s: Partial<RoomSettings> | undefined): RoomSettings {
-  const bb = clamp(Math.floor(Number(s?.bigBlind) || 20), 2, 100_000);
+  const bb = clamp(Math.floor(Number(s?.bigBlind) || 2), 2, 100_000);
+  const sb = clamp(Math.floor(Number(s?.smallBlind) || bb / 2), 1, bb);
   return {
     bigBlind: bb,
-    smallBlind: clamp(Math.floor(Number(s?.smallBlind) || bb / 2), 1, bb),
-    startingChips: clamp(Math.floor(Number(s?.startingChips) || bb * 100), bb * 10, bb * 1000),
+    smallBlind: sb,
+    // Buy-in is any amount from 10 big blinds up to 1,000,000.
+    startingChips: clamp(Math.floor(Number(s?.startingChips) || bb * 100), bb * 10, 1_000_000),
     turnSeconds: clamp(Math.floor(Number(s?.turnSeconds) || 30), 10, 120),
   };
 }

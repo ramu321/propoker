@@ -101,6 +101,8 @@ export interface ClientEvents {
   'game:start': () => void;
   'game:act': (action: PlayerAction) => void;
   'game:rebuy': () => void;
+  /** Host only: abort the current hand, reset every stack (optionally new blinds/buy-in) and return to the lobby. */
+  'admin:reset': (settings: Partial<RoomSettings>) => void;
   'chat:send': (text: string) => void;
   'media:state': (state: MediaState) => void;
   'rtc:signal': (signal: RtcSignal) => void;
