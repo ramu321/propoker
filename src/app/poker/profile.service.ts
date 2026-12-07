@@ -46,6 +46,13 @@ const MAX_HISTORY = 300;
 export class ProfileService {
   readonly profile = signal<Profile>(this.loadProfile());
   readonly history = signal<HandRecord[]>(this.loadHistory());
+  /** Show a plain-English description of your current hand ("Two Pair, Kings and 7s"). On by default. */
+  readonly handHelper = signal(this.loadFlag('poker:handHelper', true));
+
+  setHandHelper(on: boolean): void {
+    this.handHelper.set(on);
+    try { localStorage.setItem('poker:handHelper', String(on)); } catch { /* ignore */ }
+  }
 
   readonly stats = computed(() => {
     const h = this.history();
@@ -154,6 +161,15 @@ export class ProfileService {
       return { name: localStorage.getItem('poker:name') ?? '', avatar: localStorage.getItem('poker:avatar') ?? '😎', photo: null };
     } catch {
       return { name: '', avatar: '😎', photo: null };
+    }
+  }
+
+  private loadFlag(key: string, fallback: boolean): boolean {
+    try {
+      const v = localStorage.getItem(key);
+      return v === null ? fallback : v === 'true';
+    } catch {
+      return fallback;
     }
   }
 

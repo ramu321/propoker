@@ -3,7 +3,9 @@ import { createServer } from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
 import { Server, Socket } from 'socket.io';
 import { ClientEvents, JoinResponse, ServerEvents } from '../../src/app/poker/protocol';
-import { MAX_PLAYERS, Room, Transport, newRoomCode, sanitizeName, validateSettings } from './room';
+import { MAX_PLAYERS, Room, Transport, sanitizeName } from './room';
+import { RoomManager } from './rooms';
+import { createStore } from './store';
 
 const PORT = Number(process.env.PORT) || 3000;
 const STATIC_DIR = resolve(__dirname, '../../dist/holdem-poker/browser');
@@ -22,7 +24,7 @@ const http = createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
   if (url.pathname === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
+    res.end(JSON.stringify({ ok: true, rooms: manager?.rooms.size ?? 0 }));
     return;
   }
   if (url.pathname === '/ice-servers') {
@@ -71,13 +73,20 @@ const io = new Server<ClientEvents, ServerEvents>(http, {
   cors: { origin: process.env.CORS_ORIGIN?.split(',') ?? true },
 });
 
-const rooms = new Map<string, Room>();
-
 const transport: Transport = {
   sendState: (socketId, view) => io.to(socketId).emit('room:state', view),
   sendPhotos: (socketId, photos) => io.to(socketId).emit('room:photos', photos),
-  peerLeft: (roomId, peerId) => io.to(roomId).emit('rtc:peer-left', peerId),
+  peerLeft: (roomKey, peerId) => io.to(roomKey).emit('rtc:peer-left', peerId),
 };
+
+let manager: RoomManager;
+
+/** Identify the client for PIN-attempt limiting (Render puts the real IP in x-forwarded-for). */
+function clientKey(socket: Socket<ClientEvents, ServerEvents>): string {
+  const fwd = socket.handshake.headers['x-forwarded-for'];
+  const ip = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(',')[0]?.trim();
+  return ip || socket.handshake.address || socket.id;
+}
 
 io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
   let room: Room | null = null;
@@ -89,30 +98,45 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
     if (!member) return { ok: false, error: `Table is full (${MAX_PLAYERS} players max)` };
     room = r;
     memberId = member.id;
-    socket.join(r.id);
+    socket.join(r.key);
     // The newcomer opens WebRTC connections to everyone already connected.
     const peers = r.connectedMembers().filter(m => m.id !== member.id).map(m => m.id);
-    return { ok: true, roomId: r.id, playerId: member.id, token: member.token, peers };
+    return { ok: true, roomId: r.id, named: r.named, playerId: member.id, token: member.token, peers };
   };
 
-  socket.on('room:create', (req, ack) => {
+  socket.on('room:create', async (req, ack) => {
     if (typeof ack !== 'function') return;
-    const id = newRoomCode(new Set(rooms.keys()));
-    const r = new Room(id, validateSettings(req?.settings), transport);
-    rooms.set(id, r);
-    ack(enter(r, sanitizeName(req?.name), String(req?.avatar ?? ''), undefined, req?.photo));
+    try {
+      let r: Room;
+      if (req?.roomName?.trim()) {
+        const res = await manager.createNamed(req.roomName, req.pin, req.settings);
+        if (!res.ok) return ack(res);
+        r = res.room;
+      } else {
+        r = manager.createQuick(req?.settings);
+      }
+      ack(enter(r, sanitizeName(req?.name), String(req?.avatar ?? ''), undefined, req?.photo));
+    } catch (err) {
+      console.error('room:create failed', err);
+      ack({ ok: false, error: 'Could not create the room — please try again' });
+    }
   });
 
-  socket.on('room:join', (req, ack) => {
+  socket.on('room:join', async (req, ack) => {
     if (typeof ack !== 'function') return;
-    const r = rooms.get(String(req?.roomId ?? '').toUpperCase());
-    if (!r) return ack({ ok: false, error: 'Room not found — check the code or create a new table' });
-    ack(enter(r, sanitizeName(req.name), String(req.avatar ?? ''), req.token, req.photo));
+    try {
+      const res = await manager.open(String(req?.roomId ?? ''), { pin: req?.pin, token: req?.token, clientKey: clientKey(socket) });
+      if (!res.ok) return ack(res);
+      ack(enter(res.room, sanitizeName(req.name), String(req.avatar ?? ''), req.token, req.photo));
+    } catch (err) {
+      console.error('room:join failed', err);
+      ack({ ok: false, error: 'Could not join the room — please try again' });
+    }
   });
 
   socket.on('room:leave', () => {
     if (room && memberId) {
-      socket.leave(room.id);
+      socket.leave(room.key);
       room.leave(memberId);
     }
     room = memberId = null;
@@ -141,6 +165,17 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
   socket.on('chat:send', text => room && memberId && room.sendChat(memberId, String(text ?? '')));
   socket.on('media:state', state => room && memberId && room.setMedia(memberId, state));
 
+  socket.on('history:get', async (req, ack) => {
+    if (typeof ack !== 'function') return;
+    if (!room || !memberId) return ack({ error: 'Not in a room' });
+    try {
+      ack(await room.history(memberId, req?.sessionId));
+    } catch (err) {
+      console.error('history:get failed', err);
+      ack({ error: 'Could not load hand history' });
+    }
+  });
+
   // WebRTC signaling relay: forward offers/answers/ICE to the target peer only.
   socket.on('rtc:signal', signal => {
     if (!room || !memberId || !signal?.peer) return;
@@ -155,14 +190,16 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
   });
 });
 
-// Clean up abandoned rooms.
-setInterval(() => {
-  for (const [id, r] of rooms) {
-    if (r.isEmpty && Date.now() - r.lastActivity > ROOM_IDLE_MS) {
-      r.dispose();
-      rooms.delete(id);
-    }
-  }
-}, 60_000).unref();
+async function main(): Promise<void> {
+  const store = await createStore();
+  manager = new RoomManager(store, transport);
+  console.log(`♠ Storage: ${store.kind === 'postgres' ? 'Postgres (DATABASE_URL)' : `${store.kind} — set DATABASE_URL to keep rooms and hands across restarts`}`);
+  // Drop idle rooms from memory (permanent rooms come back from storage on the next visit).
+  setInterval(() => manager.cleanup(ROOM_IDLE_MS), 60_000).unref();
+  http.listen(PORT, () => console.log(`♠ Poker server on http://localhost:${PORT}`));
+}
 
-http.listen(PORT, () => console.log(`♠ Poker server on http://localhost:${PORT}`));
+main().catch(err => {
+  console.error('Failed to start:', err);
+  process.exit(1);
+});

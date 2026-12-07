@@ -3,6 +3,15 @@ import { Card, Rank, Suit } from './models';
 const SUITS: Suit[] = ['h', 'd', 'c', 's'];
 const RANKS: Rank[] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 
+/**
+ * A standard 52-card deck, freshly shuffled for every hand.
+ *
+ * Randomness: a full Fisher–Yates shuffle driven by the operating system's cryptographically
+ * secure random number generator (Web Crypto `getRandomValues`), with rejection sampling so
+ * every one of the 52! orderings is equally likely. There is no other logic: no seeding,
+ * no weighting, no "fairness" adjustments, no knowledge of players or previous hands.
+ * Cards are then dealt one at a time off the top, like a real dealer.
+ */
 export class Deck {
   private cards: Card[] = [];
 
@@ -10,6 +19,7 @@ export class Deck {
     this.reset();
   }
 
+  /** New 52-card deck, shuffled. */
   reset(): void {
     this.cards = [];
     for (const suit of SUITS) {
@@ -20,14 +30,14 @@ export class Deck {
     this.shuffle();
   }
 
-  /** Fisher–Yates shuffle using crypto randomness when available. */
   private shuffle(): void {
     for (let i = this.cards.length - 1; i > 0; i--) {
-      const j = randomInt(i + 1);
+      const j = secureRandomInt(i + 1);
       [this.cards[i], this.cards[j]] = [this.cards[j], this.cards[i]];
     }
   }
 
+  /** Take the top card. */
   deal(): Card {
     const card = this.cards.pop();
     if (!card) throw new Error('Deck is empty');
@@ -39,14 +49,29 @@ export class Deck {
   }
 }
 
-function randomInt(max: number): number {
-  const c = (globalThis as any).crypto;
-  if (c?.getRandomValues) {
-    const buf = new Uint32Array(1);
-    c.getRandomValues(buf);
-    return buf[0] % max;
+const RANDOM_BUFFER = new Uint32Array(64);
+let bufferPos = RANDOM_BUFFER.length;
+
+function nextUint32(): number {
+  if (bufferPos >= RANDOM_BUFFER.length) {
+    const c = (globalThis as { crypto?: Crypto }).crypto;
+    if (!c?.getRandomValues) throw new Error('A cryptographically secure random generator is required');
+    c.getRandomValues(RANDOM_BUFFER);
+    bufferPos = 0;
   }
-  return Math.floor(Math.random() * max);
+  return RANDOM_BUFFER[bufferPos++];
+}
+
+/** Uniform integer in [0, max) with no modulo bias. */
+export function secureRandomInt(max: number): number {
+  if (max <= 0 || max > 2 ** 32) throw new RangeError('max out of range');
+  // Reject values from the incomplete last block so every result is equally likely.
+  const limit = 2 ** 32 - (2 ** 32 % max);
+  let x: number;
+  do {
+    x = nextUint32();
+  } while (x >= limit);
+  return x % max;
 }
 
 export function rankLabel(rank: Rank): string {

@@ -1,7 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { PlayerAction } from '../../src/app/poker/models';
+import { Card, PlayerAction } from '../../src/app/poker/models';
+import { describeHand } from '../../src/app/poker/hand-evaluator';
 import { PokerEngine } from '../../src/app/poker/poker-engine';
-import { ChatMessage, MediaState, ProfileUpdate, PublicPlayer, RoomSettings, TableView } from '../../src/app/poker/protocol';
+import {
+  ChatMessage, HistoryResponse, MediaState, ProfileUpdate, PublicPlayer, RoomSettings, StoredHand, TableView,
+} from '../../src/app/poker/protocol';
+import { Store } from './store';
 
 export const MAX_PLAYERS = 10;
 /** Profile photos are sent as small data URLs (the client resizes to ~96px). */
@@ -20,6 +24,25 @@ export interface Transport {
   /** Profile photos travel separately from the (frequent) table state to keep updates small. */
   sendPhotos(socketId: string, photos: Record<string, string>): void;
   peerLeft(roomId: string, peerId: string): void;
+}
+
+export interface RoomOptions {
+  /** Lower-case lookup key (defaults to the lower-cased id). */
+  key?: string;
+  /** Permanent, PIN-protected room. */
+  named?: boolean;
+  /** Where hands are saved (null = don't save). */
+  store?: Store | null;
+}
+
+/** Snapshot taken when a hand is dealt, used to build the saved hand record. */
+interface HandStart {
+  handNumber: number;
+  startedAt: number;
+  firstLogId: number;
+  smallBlind: number;
+  bigBlind: number;
+  players: { id: string; name: string; seat: number; startChips: number; cards: Card[] }[];
 }
 
 interface Member {
@@ -57,12 +80,27 @@ export class Room {
   private turnFor: string | null = null;
   private nextHandTimer?: ReturnType<typeof setTimeout>;
 
+  readonly key: string;
+  readonly named: boolean;
+  private store: Store | null;
+  /** Current play session; a reset starts a new one. */
+  sessionId = randomUUID();
+  private sessionSaved = false;
+  private handStart: HandStart | null = null;
+  private lastSavedHand = 0;
+  /** Database writes run in order, never blocking the game. */
+  private persist: Promise<void> = Promise.resolve();
+
   constructor(
     readonly id: string,
     public settings: RoomSettings,
     private transport: Transport,
     private timing: RoomTiming = DEFAULT_TIMING,
+    options: RoomOptions = {},
   ) {
+    this.key = options.key ?? id.toLowerCase();
+    this.named = !!options.named;
+    this.store = options.store ?? null;
     this.engine = new PokerEngine({
       smallBlind: settings.smallBlind,
       bigBlind: settings.bigBlind,
@@ -114,7 +152,7 @@ export class Room {
     if (!m || m.socketId !== socketId) return; // a newer socket already took over
     m.socketId = null;
     m.media = { mic: false, cam: false };
-    this.transport.peerLeft(this.id, memberId);
+    this.transport.peerLeft(this.key, memberId);
     this.addLog(`${m.name} disconnected`);
     m.dropTimer = setTimeout(() => this.leave(memberId), this.timing.disconnectGraceMs);
     this.broadcast();
@@ -125,7 +163,7 @@ export class Room {
     if (!m) return;
     clearTimeout(m.dropTimer);
     this.members.delete(memberId);
-    this.transport.peerLeft(this.id, memberId);
+    this.transport.peerLeft(this.key, memberId);
     this.engine.removePlayer(memberId);
     this.addLog(`${m.name} left the table`);
     if (this.hostId === memberId) this.hostId = this.connectedMembers()[0]?.id ?? [...this.members.keys()][0] ?? '';
@@ -174,7 +212,7 @@ export class Room {
     if (!this.engine.canStartHand()) return 'Need at least 2 players with chips';
     this.phase = 'playing';
     this.paused = false;
-    this.engine.startHand();
+    this.dealHand();
     this.addLog(`${this.members.get(memberId)!.name} started the game`);
     this.afterEngineChange();
     return null;
@@ -223,6 +261,9 @@ export class Room {
     this.paused = false;
     this.pausedBy = null;
     this.phase = 'lobby';
+    this.handStart = null;
+    this.startNewSession();
+    if (this.named) this.queue(() => this.store!.updateRoomSettings(this.key, this.settings));
     this.engine.resetTable({
       smallBlind: this.settings.smallBlind,
       bigBlind: this.settings.bigBlind,
@@ -272,6 +313,7 @@ export class Room {
   /** Called after anything that may change whose turn it is or end the hand. */
   private afterEngineChange(): void {
     this.lastActivity = Date.now();
+    this.maybeSaveHand();
     this.armTurnTimer();
     this.maybeStartNextHand();
     this.broadcast();
@@ -321,15 +363,124 @@ export class Room {
         this.broadcast(); // wait for rebuys / new players
         return;
       }
-      this.engine.startHand();
+      this.dealHand();
       this.afterEngineChange();
     }, delay);
   }
 
   dispose(): void {
+    if (this.sessionSaved) {
+      const id = this.sessionId;
+      this.queue(() => this.store!.endSession(id, Date.now()));
+    }
     clearTimeout(this.turnTimer);
     clearTimeout(this.nextHandTimer);
     for (const m of this.members.values()) clearTimeout(m.dropTimer);
+  }
+
+  // ------------------------------------------------------- saved hand history
+
+  private dealHand(): void {
+    this.engine.startHand();
+    const e = this.engine;
+    const firstLogId = [...e.log].reverse().find(l => l.kind === 'deal')?.id ?? 0;
+    this.handStart = {
+      handNumber: e.handNumber,
+      startedAt: Date.now(),
+      firstLogId,
+      smallBlind: e.config.smallBlind,
+      bigBlind: e.config.bigBlind,
+      players: e.players
+        .filter(p => p.holeCards.length === 2)
+        .map(p => ({ id: p.id, name: p.name, seat: p.seat, startChips: p.chips + p.totalCommitted, cards: [...p.holeCards] })),
+    };
+  }
+
+  /** When a hand has just finished, save it (with every player's cards) to the store. */
+  private maybeSaveHand(): void {
+    const start = this.handStart;
+    const e = this.engine;
+    if (!this.store || !start || e.street !== 'showdown' || e.handNumber !== start.handNumber) return;
+    if (this.lastSavedHand === start.handNumber) return;
+    this.lastSavedHand = start.handNumber;
+
+    const reveal = e.board.length === 5;
+    const hand: StoredHand = {
+      id: `${this.sessionId}:${start.handNumber}`,
+      sessionId: this.sessionId,
+      roomKey: this.key,
+      roomName: this.id,
+      handNumber: start.handNumber,
+      startedAt: start.startedAt,
+      endedAt: Date.now(),
+      smallBlind: start.smallBlind,
+      bigBlind: start.bigBlind,
+      board: [...e.board],
+      pots: e.pots.map(p => ({ ...p })),
+      winners: e.winners.map(w => ({ ...w })),
+      actions: e.log
+        .filter(l => l.id >= start.firstLogId && l.kind && l.kind !== 'info')
+        .map(l => ({ kind: l.kind!, text: l.text, ...(l.playerId ? { playerId: l.playerId } : {}) })),
+      players: start.players.map(sp => {
+        const p = e.find(sp.id);
+        const endChips = p?.chips ?? 0;
+        const folded = p ? p.folded : true;
+        const showed = reveal && !folded;
+        const desc = showed ? describeHand([...sp.cards, ...e.board]) : null;
+        return {
+          id: sp.id, name: sp.name, seat: sp.seat, startChips: sp.startChips, endChips,
+          net: endChips - sp.startChips, cards: sp.cards, folded, showed,
+          handName: desc ? `${desc.name}, ${desc.detail}` : null,
+        };
+      }),
+    };
+
+    if (!this.sessionSaved) {
+      this.sessionSaved = true;
+      const session = { id: this.sessionId, roomKey: this.key, roomName: this.id, startedAt: start.startedAt };
+      this.queue(() => this.store!.createSession(session));
+    }
+    this.queue(() => this.store!.saveHand(hand));
+  }
+
+  private startNewSession(): void {
+    if (this.sessionSaved) {
+      const id = this.sessionId;
+      this.queue(() => this.store!.endSession(id, Date.now()));
+    }
+    this.sessionId = randomUUID();
+    this.sessionSaved = false;
+  }
+
+  private queue(task: () => Promise<void>): void {
+    if (!this.store) return;
+    this.persist = this.persist.then(task).catch(err => console.error(`[room ${this.id}] storage error:`, err));
+  }
+
+  /** Wait for pending saves (used by tests and before shutdown). */
+  flush(): Promise<void> {
+    return this.persist;
+  }
+
+  /**
+   * Saved hands for this room. Other players' hole cards are hidden unless they were shown
+   * at showdown — the same information everyone saw at the table.
+   */
+  async history(viewerId: string, sessionId?: string): Promise<HistoryResponse> {
+    if (!this.store) return { sessions: [], sessionId: null, hands: [], youId: viewerId };
+    await this.flush();
+    const sessions = await this.store.listSessions(this.key, 30);
+    const wanted = sessionId && sessions.some(s => s.id === sessionId) ? sessionId : this.sessionId;
+    const hands = sessions.some(s => s.id === wanted) ? await this.store.listHands(wanted, 300) : [];
+    return {
+      sessions,
+      sessionId: wanted,
+      youId: viewerId,
+      hands: hands.map(h => ({
+        ...h,
+        players: h.players.map(p => ({ ...p, cards: p.id === viewerId || p.showed ? p.cards : p.cards.map(() => null) })),
+      })),
+    };
   }
 
   // ----------------------------------------------------------------- views
@@ -367,6 +518,8 @@ export class Room {
 
     return {
       roomId: this.id,
+      named: this.named,
+      sessionId: this.sessionId,
       youId: viewerId,
       hostId: this.hostId,
       phase: this.phase,

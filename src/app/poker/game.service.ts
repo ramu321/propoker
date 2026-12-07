@@ -3,7 +3,7 @@ import { MediaService } from './media.service';
 import { ProfileService } from './profile.service';
 import { SoundService } from './sound.service';
 import { PlayerAction } from './models';
-import { JoinResponse, ProfileUpdate, RoomSettings, TableView } from './protocol';
+import { HistoryResponse, JoinResponse, ProfileUpdate, RoomSettings, TableView } from './protocol';
 import { SocketService } from './socket.service';
 
 interface Saved {
@@ -24,6 +24,7 @@ export class GameService {
   private profiles = inject(ProfileService);
   private socket = this.sockets.socket;
   private roomId: string | null = null;
+  private named = false;
 
   readonly state = signal<TableView | null>(null);
   /** Local time the latest view arrived (for the turn countdown). */
@@ -56,23 +57,32 @@ export class GameService {
     });
   }
 
-  async createRoom(name: string, avatar: string, settings: RoomSettings): Promise<boolean> {
+  async createRoom(
+    name: string, avatar: string, settings: RoomSettings, permanent?: { roomName: string; pin: string },
+  ): Promise<boolean> {
     const photo = this.profiles.profile().photo;
-    const res = await this.socket.timeout(8000).emitWithAck('room:create', { name, avatar, settings, photo }).catch(() => null);
+    const res = await this.socket
+      .timeout(10000)
+      .emitWithAck('room:create', { name, avatar, settings, photo, roomName: permanent?.roomName, pin: permanent?.pin })
+      .catch(() => null);
+    if (res?.ok && permanent) this.rememberPin(res.roomId, permanent.pin);
     return this.handleJoin(res, name, avatar);
   }
 
-  async join(roomId: string, name: string, avatar: string, silent = false): Promise<boolean> {
-    const code = roomId.trim().toUpperCase();
-    const saved = this.load(code);
+  /** Join by room code (K7QX2M) or permanent room name (AllInAmigos, needs the PIN). */
+  async join(roomId: string, name: string, avatar: string, silent = false, pin?: string): Promise<boolean> {
+    const id = roomId.trim().replace(/^\/+/, '');
+    const saved = this.load(id);
+    const usePin = pin || this.recallPin(id) || undefined;
     const res = await this.socket
-      .timeout(8000)
+      .timeout(10000)
       .emitWithAck('room:join', {
-        roomId: code,
+        roomId: id,
         name: name || saved?.name || 'Player',
         avatar: avatar || saved?.avatar || '🙂',
         token: saved?.token,
         photo: this.profiles.profile().photo,
+        pin: usePin,
       })
       .catch(() => null);
     if (silent && !res?.ok) {
@@ -80,23 +90,40 @@ export class GameService {
       this.flash(res && !res.ok ? res.error : 'Lost connection to the table');
       return false;
     }
+    if (res?.ok && usePin) this.rememberPin(res.roomId, usePin);
     return this.handleJoin(res, name || saved?.name || '', avatar || saved?.avatar || '');
   }
 
+  /** True when the last join attempt failed because a PIN is needed (or was wrong). */
+  readonly needsPin = signal(false);
+
   private handleJoin(res: JoinResponse | null, name: string, avatar: string): boolean {
+    this.needsPin.set(false);
     if (!res) {
       this.flash('Server not reachable');
       return false;
     }
     if (!res.ok) {
+      this.needsPin.set(!!res.needsPin);
       this.flash(res.error);
       return false;
     }
     this.roomId = res.roomId;
+    this.named = res.named;
     this.save(res.roomId, { token: res.token, name, avatar });
-    history.replaceState(null, '', `?room=${res.roomId}`);
+    history.replaceState(null, '', res.named ? `/${encodeURIComponent(res.roomId)}` : `/?room=${res.roomId}`);
     this.media.connectTo(res.peers);
     return true;
+  }
+
+  /** Saved hands for this table (default: the current session). */
+  async history(sessionId?: string): Promise<HistoryResponse | null> {
+    const res = await this.socket.timeout(10000).emitWithAck('history:get', { sessionId }).catch(() => null);
+    if (!res || 'error' in res) {
+      this.flash(res?.error ?? 'Could not load hand history');
+      return null;
+    }
+    return res;
   }
 
   leave(): void {
@@ -105,7 +132,7 @@ export class GameService {
     this.roomId = null;
     this.state.set(null);
     this.photos.set({});
-    history.replaceState(null, '', location.pathname);
+    history.replaceState(null, '', '/');
   }
 
   start(): void { this.socket.emit('game:start'); }
@@ -119,7 +146,9 @@ export class GameService {
   chat(text: string): void { if (text.trim()) this.socket.emit('chat:send', text); }
 
   inviteLink(): string {
-    return `${location.origin}${location.pathname}?room=${this.state()?.roomId ?? ''}`;
+    const s = this.state();
+    if (!s) return location.origin;
+    return s.named ? `${location.origin}/${encodeURIComponent(s.roomId)}` : `${location.origin}/?room=${s.roomId}`;
   }
 
   private flash(msg: string): void {
@@ -128,10 +157,19 @@ export class GameService {
   }
 
   private save(roomId: string, data: Saved): void {
-    try { localStorage.setItem(`poker:${roomId}`, JSON.stringify(data)); } catch { /* private mode */ }
+    try { localStorage.setItem(`poker:room:${roomId.toLowerCase()}`, JSON.stringify(data)); } catch { /* private mode */ }
   }
 
   private load(roomId: string): Saved | null {
-    try { return JSON.parse(localStorage.getItem(`poker:${roomId}`) ?? 'null'); } catch { return null; }
+    try { return JSON.parse(localStorage.getItem(`poker:room:${roomId.toLowerCase()}`) ?? 'null'); } catch { return null; }
+  }
+
+  /** PIN is kept for this browser tab only, so a reconnect after a server restart is seamless. */
+  private rememberPin(roomId: string, pin: string): void {
+    try { sessionStorage.setItem(`poker:pin:${roomId.toLowerCase()}`, pin); } catch { /* ignore */ }
+  }
+
+  private recallPin(roomId: string): string | null {
+    try { return sessionStorage.getItem(`poker:pin:${roomId.toLowerCase()}`); } catch { return null; }
   }
 }

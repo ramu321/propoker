@@ -42,10 +42,27 @@ import { AVATARS, ProfileComponent } from './profile.component';
         </div>
 
         @if (mode() === 'join') {
-          <label>Room code
-            <input [(ngModel)]="code" maxlength="6" placeholder="ABC123" class="code" />
+          <label>Room code or name
+            <input [(ngModel)]="code" maxlength="24" placeholder="ABC123 or AllInAmigos" class="code" autocapitalize="off" autocomplete="off" />
           </label>
+          @if (showPin()) {
+            <label>PIN
+              <input [(ngModel)]="pin" inputmode="numeric" maxlength="8" placeholder="4–8 digits" class="pin" type="password" autocomplete="off" />
+            </label>
+          }
         } @else {
+          <label class="check perm"><input type="checkbox" [(ngModel)]="permanent" /> Permanent room with its own link &amp; PIN</label>
+          @if (permanent) {
+            <div class="row">
+              <label>Room name
+                <input [(ngModel)]="roomName" maxlength="24" placeholder="AllInAmigos" autocapitalize="off" autocomplete="off" />
+              </label>
+              <label class="pin-col">PIN
+                <input [(ngModel)]="newPin" inputmode="numeric" maxlength="8" placeholder="4–8 digits" type="password" autocomplete="new-password" />
+              </label>
+            </div>
+            <div class="hint">{{ roomName.trim() ? 'Link: ' + origin + '/' + roomName.trim() : 'Letters, numbers, - and _ (3–24)' }} · share the PIN only with friends</div>
+          }
           <div class="row">
             <label>Blinds (SB / BB)
               <select [(ngModel)]="blindLevel">
@@ -71,7 +88,7 @@ import { AVATARS, ProfileComponent } from './profile.component';
           <label class="check"><input type="checkbox" [(ngModel)]="useMic" /> Microphone</label>
         </div>
 
-        <button class="go" [disabled]="busy() || !name.trim() || (mode() === 'join' && code.trim().length < 6)" (click)="go()">
+        <button class="go" [disabled]="!canGo()" (click)="go()">
           {{ busy() ? 'Connecting…' : mode() === 'join' ? 'Join table' : 'Create table' }}
         </button>
         @if (game.error()) { <div class="err">{{ game.error() }}</div> }
@@ -98,7 +115,10 @@ import { AVATARS, ProfileComponent } from './profile.component';
     .checks { gap: 20px; }
     label.check { flex-direction: row; align-items: center; flex: 0; white-space: nowrap; font-size: 14px; }
     input:not([type=checkbox]), select { padding: 10px; border-radius: 8px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; font-size: 16px; }
-    .code { text-transform: uppercase; letter-spacing: 4px; font-weight: 800; text-align: center; }
+    .code { letter-spacing: 2px; font-weight: 800; text-align: center; }
+    .pin { letter-spacing: 6px; text-align: center; font-weight: 800; }
+    .perm { font-size: 14px; }
+    .pin-col { flex: 0 0 120px; }
     .me { display: flex; gap: 14px; align-items: flex-end; }
     .me-photo { position: relative; width: 64px; height: 64px; border-radius: 50%; border: 3px solid #7c4dff; background: #2c2547; overflow: hidden; display: grid; place-items: center; font-size: 32px; cursor: pointer; flex-shrink: 0; padding: 0; }
     .me-photo img { width: 100%; height: 100%; object-fit: cover; }
@@ -137,12 +157,36 @@ export class LobbyComponent {
   useCam = true;
   useMic = true;
 
+  readonly origin = location.host;
+  pin = '';
+  permanent = false;
+  roomName = '';
+  newPin = '';
+  /** Opened via a permanent room link like /AllInAmigos. */
+  private fromPath = false;
+
   constructor() {
-    const fromLink = new URLSearchParams(location.search).get('room');
-    if (fromLink) {
-      this.code = fromLink.toUpperCase();
+    const fromQuery = new URLSearchParams(location.search).get('room');
+    const fromPath = decodeURIComponent(location.pathname.replace(/^\/+|\/+$/g, ''));
+    if (fromQuery) {
+      this.code = fromQuery.toUpperCase();
+      this.mode.set('join');
+    } else if (/^[A-Za-z0-9][A-Za-z0-9_-]{2,23}$/.test(fromPath) && fromPath !== 'index.html') {
+      this.code = fromPath;
+      this.fromPath = true;
       this.mode.set('join');
     }
+  }
+
+  showPin(): boolean {
+    return this.fromPath || this.game.needsPin() || this.code.trim().length > 6;
+  }
+
+  canGo(): boolean {
+    if (this.busy() || !this.name.trim()) return false;
+    if (this.mode() === 'join') return this.code.trim().length >= 3;
+    if (this.permanent) return /^[A-Za-z0-9][A-Za-z0-9_-]{2,23}$/.test(this.roomName.trim()) && /^\d{4,8}$/.test(this.newPin);
+    return true;
   }
 
   minBuyIn(): number {
@@ -169,10 +213,12 @@ export class LobbyComponent {
     const [sb, bb] = this.blinds[this.blindLevel];
     const startingChips = Math.max(this.minBuyIn(), Math.floor(Number(this.buyIn) || bb * 100));
     const ok = this.mode() === 'join'
-      ? await this.game.join(this.code, this.name.trim(), this.avatar)
-      : await this.game.createRoom(this.name.trim(), this.avatar, {
-          smallBlind: sb, bigBlind: bb, startingChips, turnSeconds: this.turnSeconds,
-        });
+      ? await this.game.join(this.code, this.name.trim(), this.avatar, false, this.pin.trim() || undefined)
+      : await this.game.createRoom(
+          this.name.trim(), this.avatar,
+          { smallBlind: sb, bigBlind: bb, startingChips, turnSeconds: this.turnSeconds },
+          this.permanent ? { roomName: this.roomName.trim(), pin: this.newPin } : undefined,
+        );
     if (!ok) this.media.stop();
     this.busy.set(false);
   }

@@ -15,5 +15,9 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      # Permanent rooms + saved hand history: paste your free Neon Postgres connection string
+      # in the Render dashboard (Environment → DATABASE_URL). Without it, data is lost on restart.
+      - key: DATABASE_URL
+        sync: false
       # Optional — add these in the Render dashboard if friends can't see video on some networks:
       # TURN_URL, TURN_USERNAME, TURN_PASSWORD

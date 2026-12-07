@@ -1,6 +1,6 @@
 // Run with: npx tsx test/engine.test.ts
 import assert from 'node:assert/strict';
-import { evaluateHand, HandCategory } from '../src/app/poker/hand-evaluator';
+import { describeHand, evaluateHand, HandCategory } from '../src/app/poker/hand-evaluator';
 import { PokerEngine } from '../src/app/poker/poker-engine';
 import { Card, PlayerAction } from '../src/app/poker/models';
 
@@ -100,4 +100,22 @@ console.log('✓ evaluator');
     hands++;
   }
   console.log(`✓ simulated ${hands} random hands`);
+}
+
+// ---- plain-English hand descriptions
+{
+  const d = (s: string) => {
+    const r = describeHand(s.split(' ').map(c));
+    return r && `${r.name}: ${r.detail}`;
+  };
+  assert.equal(d('Ah Kh'), 'High Card: Ace (suited)');
+  assert.equal(d('8h 8d'), 'Pocket Pair: 8s');
+  assert.equal(d('Kh 7d Kc 7s 2h'), 'Two Pair: Kings and 7s');
+  assert.equal(d('9h 9d 9c 4s 4h 2c Kd'), 'Full House: 9s full of 4s');
+  assert.equal(d('Ah 2d 3c 4s 5h 9c Kd'), 'Straight: 5 high');
+  assert.equal(d('Ah Kh Qh Jh Th 2c 3d'), 'Royal Flush: Ace high');
+  assert.equal(d('2h 7h 9h Jh Kh 2c 2d'), 'Flush: King high');
+  assert.equal(d('Qh Qd Qc 4s 9h'), 'Three of a Kind: Queens');
+  assert.equal(d('Ah 9d 7c 4s 2h'), 'High Card: Ace');
+  console.log('✓ hand descriptions');
 }

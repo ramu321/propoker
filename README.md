@@ -44,10 +44,53 @@ To play from phones/laptops on the **same Wi-Fi**, see "Camera/mic need HTTPS" b
 - Real card and chip sounds (Casino Audio by Kenney.nl, CC0) for deal, call, bet, raise, re-raise, all-in, fold, flop, turn, river and wins, plus optional spoken callouts. See `public/sounds/`
 - Pause/resume: the turn clock freezes and no new hand is dealt until someone resumes
 - Board labelled Flop / Turn / River, with the current street highlighted
+- Hand helper (on by default, per player): shows your current best hand, e.g. "Two Pair · Kings and 7s". Toggle it in the 🔊 menu
 - Table chat and a hand-history log
 - Invite link (uses the native share sheet on phones)
 - Rebuy when you're busted
 - Mobile layout: portrait table, chat in a bottom drawer
+
+## Permanent rooms (e.g. `/AllInAmigos`)
+
+When creating a table, tick **Permanent room**, choose a name and a 4–8 digit PIN. The table then
+lives at `https://<your-app>/AllInAmigos` for good: share the link, and only friends who know the PIN
+can join. Players who already entered the PIN reconnect automatically.
+
+- Names: 3–24 letters, numbers, `-` or `_`; not case-sensitive (`/allinamigos` works too).
+- The PIN is stored only as a salted scrypt hash. Five wrong PINs from one device lock it out for a minute.
+- The room (name, PIN, blinds, buy-in) is kept in the database. If the free server sleeps or
+  redeploys, the room comes back on the next visit. A table that was mid-game starts a fresh session.
+- Quick tables with a random code still work and need no PIN.
+
+## Hand history (saved on the server)
+
+Every completed hand is saved with blinds, each player's starting/ending chips, all hole cards,
+the board, every action, pots and winners. Hands are grouped into **sessions** (a new session starts
+when someone resets the table). Open **📜 Table history** at the table to browse sessions, see
+per-player totals, and expand any hand. Other players' hole cards are shown only if they were
+shown at showdown, the same as what everyone saw at the table.
+
+## Database setup (free, about 3 minutes)
+
+Permanent rooms and saved hands need a database, because Render's free server forgets everything
+on restart and Render's own free Postgres is deleted after 30 days. Use **Neon** (free forever,
+no credit card):
+
+1. Sign up at https://neon.com and create a project (any name/region).
+2. Copy the **connection string** (`postgresql://…neon.tech/neondb?sslmode=require`).
+3. In Render → your `propoker` service → **Environment** → add `DATABASE_URL` = that string → Save.
+4. Render redeploys. The log shows `Storage: Postgres (DATABASE_URL)`. Tables are created automatically.
+
+Without `DATABASE_URL` the server saves to `./data/` JSON files, which is fine for local development.
+
+## Shuffling and dealing
+
+Each hand uses a fresh 52-card deck shuffled with a full Fisher–Yates shuffle driven by the
+operating system's cryptographically secure random generator (`crypto.getRandomValues`), using
+rejection sampling so all 52! orders are equally likely. Cards are dealt one at a time off the top,
+clockwise from the dealer's left, with a burn card before the flop, turn and river, the same way
+a real dealer deals. There is no other logic: no seeding, no weighting, nothing that looks at
+players or past hands. `test/randomness.test.ts` checks it statistically.
 
 ## Camera/mic need HTTPS
 

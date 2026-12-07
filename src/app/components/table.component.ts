@@ -10,6 +10,8 @@ import { CardComponent } from './card.component';
 import { RemoteAudioComponent } from './remote-audio.component';
 import { SeatComponent } from './seat.component';
 import { ProfileComponent } from './profile.component';
+import { SessionHistoryComponent } from './session-history.component';
+import { describeHand } from '../poker/hand-evaluator';
 import { ProfileService } from '../poker/profile.service';
 import { SoundService } from '../poker/sound.service';
 
@@ -18,7 +20,7 @@ export const APP_NAME = 'Poker Pros';
 @Component({
   selector: 'app-table',
   standalone: true,
-  imports: [SeatComponent, CardComponent, ActionBarComponent, RemoteAudioComponent, FormsModule, ProfileComponent],
+  imports: [SeatComponent, CardComponent, ActionBarComponent, RemoteAudioComponent, FormsModule, ProfileComponent, SessionHistoryComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-remote-audio />
@@ -39,15 +41,17 @@ export const APP_NAME = 'Poker Pros';
                 {{ s.paused ? '▶️' : '⏸' }}
               </button>
             }
+            <button class="round hide-sm" (click)="historyOpen.set(true)" title="Table history (every hand saved)">📜</button>
             <button class="pill admin" (click)="openAdmin()" title="Table controls">⚙<span class="hide-sm"> Admin</span></button>
             <div class="sound-wrap">
-              <button class="round" [class.off]="!sound.effects() && !sound.voice()" (click)="soundMenu.set(!soundMenu())" title="Sound">
+              <button class="round" [class.off]="!sound.effects() && !sound.voice()" (click)="soundMenu.set(!soundMenu())" title="Sound & display">
                 {{ sound.effects() || sound.voice() ? '🔊' : '🔈' }}
               </button>
               @if (soundMenu()) {
                 <div class="menu" (click)="$event.stopPropagation()">
                   <label><input type="checkbox" [checked]="sound.effects()" (change)="sound.setEffects(!sound.effects())" /> Sound effects</label>
                   <label><input type="checkbox" [checked]="sound.voice()" (change)="sound.setVoice(!sound.voice())" /> Voice callouts</label>
+                  <label><input type="checkbox" [checked]="profiles.handHelper()" (change)="profiles.setHandHelper(!profiles.handHelper())" /> Explain my hand</label>
                   <button class="test" (click)="sound.play('reraise')">▶ Test</button>
                 </div>
               }
@@ -129,7 +133,8 @@ export const APP_NAME = 'Poker Pros';
                   [blind]="s.phase !== 'playing' ? null : seat.index === s.smallBlindIndex ? 'SB' : seat.index === s.bigBlindIndex ? 'BB' : null"
                   [turnFraction]="s.currentPlayerId === seat.player.id ? turnFraction() : null"
                   [winnerCards]="seat.winner ? seat.winner.bestCards : null"
-                  [winnerHandName]="seat.winner?.handName || null" />
+                  [winnerHandName]="seat.winner?.handName || null"
+                  [helperText]="seat.player.id === s.youId ? myHand() : null" />
                 @if (seat.player.bet > 0) {
                   <div class="bet" [style.left.%]="seat.bx" [style.top.%]="seat.by">
                     <span class="chip"></span>{{ seat.player.bet }}
@@ -164,6 +169,7 @@ export const APP_NAME = 'Poker Pros';
                 <div class="msg" [class.mine]="m.from === s.youId"><b>{{ m.name }}</b> {{ m.text }}</div>
               } @empty { <div class="muted">Say hi 👋</div> }
             } @else {
+              <button class="hist-link" (click)="historyOpen.set(true)">📜 Full table history (saved on server)</button>
               @for (l of s.log; track l.id) { <div [class.sep]="l.text.startsWith('—')">{{ l.text }}</div> }
             }
           </div>
@@ -175,6 +181,9 @@ export const APP_NAME = 'Poker Pros';
           }
         </aside>
 
+        @if (historyOpen()) {
+          <app-session-history (closed)="historyOpen.set(false)" />
+        }
         @if (profileTab(); as t) {
           <app-profile [initialTab]="t" (closed)="profileTab.set(null)" />
         }
@@ -183,6 +192,10 @@ export const APP_NAME = 'Poker Pros';
             <div class="modal" (click)="$event.stopPropagation()">
               <h2>⚙ Table controls</h2>
               <p class="muted">Anyone at the table can use these.</p>
+              @if (s.named) {
+                <p class="muted">Permanent room: <b>{{ inviteLinkText() }}</b> — friends also need the PIN.</p>
+              }
+              <button class="pause-btn alt" (click)="historyOpen.set(true); adminOpen.set(false)">📜 Table history</button>
               @if (s.phase === 'playing') {
                 <button class="pause-btn" (click)="game.pause(!s.paused); adminOpen.set(false)">
                   {{ s.paused ? '▶ Resume game' : '⏸ Pause game' }}
@@ -306,6 +319,8 @@ export const APP_NAME = 'Poker Pros';
     .modal { width: min(420px, 100%); background: #161127; border: 1px solid #3c3360; border-radius: 16px; padding: 20px; box-shadow: 0 30px 60px rgba(0,0,0,.6); color: #e8e4ff; }
     .modal h2 { margin: 0 0 6px; font-size: 18px; }
     .modal h3 { margin: 16px 0 2px; font-size: 15px; }
+    .pause-btn.alt { background: #2c2547; border-color: #3c3360; }
+    .hist-link { background: #2c2547; border: 1px solid #3c3360; color: #fff; border-radius: 8px; padding: 8px; font-weight: 700; cursor: pointer; margin-bottom: 6px; }
     .pause-btn { width: 100%; margin-top: 8px; padding: 12px; border-radius: 10px; border: 1px solid #f59e0b; background: #78350f; color: #fff; font-weight: 800; font-size: 15px; cursor: pointer; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
     .grid .wide { grid-column: span 2; }
@@ -343,6 +358,7 @@ export class TableComponent {
   panelOpen = signal(this.initialPanelState());
   adminOpen = signal(false);
   soundMenu = signal(false);
+  historyOpen = signal(false);
   profileTab = signal<'profile' | 'history' | null>(null);
   sound = inject(SoundService);
   profiles = inject(ProfileService);
@@ -391,6 +407,21 @@ export class TableComponent {
       };
     });
   });
+
+  /** Plain-English description of your current hand, when the hand helper is on. */
+  myHand = computed(() => {
+    const s = this.game.state();
+    const me = this.game.me();
+    if (!s || !me || !this.profiles.handHelper() || s.phase !== 'playing' || me.folded) return null;
+    const cards = me.holeCards.filter((c): c is Card => !!c);
+    if (cards.length < 2) return null;
+    const d = describeHand([...cards, ...s.board]);
+    return d ? `${d.name} · ${d.detail}` : null;
+  });
+
+  inviteLinkText(): string {
+    return this.game.inviteLink().replace(/^https?:\/\//, '');
+  }
 
   /** Board split into Flop / Turn / River groups with labels. */
   boardGroups = computed(() => {

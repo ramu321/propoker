@@ -2,7 +2,7 @@
  * Messages exchanged between the Angular client and the Node server.
  * Imported by both sides so they stay in sync.
  */
-import { Card, LegalActions, LogEntry, Player, PlayerAction, Pot, Street, Winner } from './models';
+import { Card, EventKind, LegalActions, LogEntry, Player, PlayerAction, Pot, Street, Winner } from './models';
 
 export interface RoomSettings {
   smallBlind: number;
@@ -29,7 +29,12 @@ export interface PublicPlayer extends Omit<Player, 'holeCards'> {
 }
 
 export interface TableView {
+  /** Room code (e.g. "K7QX2M") or permanent room name (e.g. "AllInAmigos"). */
   roomId: string;
+  /** True for a permanent, PIN-protected room reachable at /<roomId>. */
+  named: boolean;
+  /** Current play session (a new one starts when the table is reset). */
+  sessionId: string;
   youId: string;
   hostId: string;
   phase: 'lobby' | 'playing';
@@ -64,6 +69,8 @@ export interface JoinRequest {
   avatar: string;
   /** Small data-URL profile picture (optional). */
   photo?: string | null;
+  /** PIN for permanent rooms. */
+  pin?: string;
   /** Reconnect token from a previous session in this room. */
   token?: string;
 }
@@ -72,12 +79,68 @@ export interface CreateRequest {
   name: string;
   avatar: string;
   photo?: string | null;
+  /** Optional permanent room name (letters, numbers, - and _), e.g. "AllInAmigos". Requires a PIN. */
+  roomName?: string;
+  pin?: string;
   settings: RoomSettings;
 }
 
 export type JoinResponse =
-  | { ok: true; roomId: string; playerId: string; token: string; peers: string[] }
-  | { ok: false; error: string };
+  | { ok: true; roomId: string; named: boolean; playerId: string; token: string; peers: string[] }
+  | { ok: false; error: string; needsPin?: boolean };
+
+// ------------------------------------------------------------- hand history
+
+/** One play session at a table (a new session starts when the table is reset). */
+export interface SessionSummary {
+  id: string;
+  roomKey: string;
+  roomName: string;
+  startedAt: number;
+  endedAt: number | null;
+  handCount: number;
+}
+
+export interface StoredHandPlayer {
+  id: string;
+  name: string;
+  seat: number;
+  startChips: number;
+  endChips: number;
+  net: number;
+  /** Hole cards. In history views, null for other players' cards they never showed. */
+  cards: (Card | null)[];
+  folded: boolean;
+  /** Cards were shown at showdown. */
+  showed: boolean;
+  handName: string | null;
+}
+
+/** A completed hand, saved on the server at the end of every hand. */
+export interface StoredHand {
+  id: string;
+  sessionId: string;
+  roomKey: string;
+  roomName: string;
+  handNumber: number;
+  startedAt: number;
+  endedAt: number;
+  smallBlind: number;
+  bigBlind: number;
+  players: StoredHandPlayer[];
+  board: Card[];
+  pots: Pot[];
+  winners: Winner[];
+  actions: { kind: EventKind; text: string; playerId?: string }[];
+}
+
+export interface HistoryResponse {
+  sessions: SessionSummary[];
+  sessionId: string | null;
+  hands: StoredHand[];
+  /** Your player id in this room, to highlight your hands. */
+  youId: string;
+}
 
 export interface RtcSignal {
   /** Peer id (player id) of the other side. */
@@ -120,6 +183,8 @@ export interface ClientEvents {
   /** Anyone: pause (true) or resume (false). */
   'admin:pause': (paused: boolean) => void;
   'profile:update': (profile: ProfileUpdate) => void;
+  /** Saved hands for a session of this room (default: the current session). */
+  'history:get': (req: { sessionId?: string }, ack: (res: HistoryResponse | { error: string }) => void) => void;
   'chat:send': (text: string) => void;
   'media:state': (state: MediaState) => void;
   'rtc:signal': (signal: RtcSignal) => void;

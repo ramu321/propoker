@@ -44,7 +44,11 @@ import { VideoTileComponent } from './video-tile.component';
       @if (player().lastAction) {
         <div class="action" [class.fold]="player().lastAction === 'Fold'">{{ player().lastAction }}</div>
       }
-      @if (winnerHandName()) { <div class="hand-name">{{ winnerHandName() }}</div> }
+      @if (winnerHandName()) {
+        <div class="hand-name">{{ winnerHandName() }}</div>
+      } @else if (helperText()) {
+        <div class="helper" title="Your current best hand">💡 {{ helperText() }}</div>
+      }
     </div>
   `,
   styles: [`
@@ -86,6 +90,11 @@ import { VideoTileComponent } from './video-tile.component';
     .timer div.low { background: #ef4444; }
     .action { position: absolute; bottom: -22px; padding: 2px 10px; border-radius: 10px; font-size: 11px; font-weight: 700; background: #6c3cc4; color: #fff; white-space: nowrap; }
     .action.fold { background: #555; }
+    .helper {
+      position: absolute; top: -26px; white-space: nowrap; z-index: 3;
+      background: rgba(12,9,26,.92); color: #ffe08a; border: 1px solid rgba(255,213,74,.5);
+      font-size: clamp(11px, calc(var(--seat-w, 110px) * .11), 15px); font-weight: 800; padding: 3px 10px; border-radius: 999px;
+    }
     .hand-name { position: absolute; top: -20px; background: #4ade80; color: #062; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 8px; white-space: nowrap; }
   `],
 })
@@ -106,6 +115,8 @@ export class SeatComponent {
   turnFraction = input<number | null>(null);
   winnerCards = input<Card[] | null>(null);
   winnerHandName = input<string | null>(null);
+  /** Hand helper text for your own seat, e.g. "Two Pair · Kings and 7s". */
+  helperText = input<string | null>(null);
 
   isWinner = computed(() => this.winnerCards() !== null);
   showVideo = computed(() => this.player().cam && !!this.stream());
