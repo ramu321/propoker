@@ -27,8 +27,8 @@ export class SoundService {
   readonly voice = signal(load('poker:voice', true));
 
   private ctx: AudioContext | null = null;
-  /** Decoded custom sound files, by event. */
-  private buffers = new Map<SoundKey, AudioBuffer>();
+  /** Decoded custom sound files, by event (several = a random variation each time). */
+  private buffers = new Map<SoundKey, AudioBuffer[]>();
   private loading: Promise<void> | null = null;
   private lastLogId = 0;
   private roomId = '';
@@ -104,20 +104,24 @@ export class SoundService {
     this.loading ??= (async () => {
       const ctx = this.audio();
       if (!ctx) return;
-      let manifest: Partial<Record<SoundKey, string | null>> = {};
+      let manifest: Partial<Record<SoundKey, string | string[] | null>> = {};
       try {
         const res = await fetch('sounds/sounds.json', { cache: 'no-cache' });
         if (res.ok) manifest = await res.json();
       } catch { return; }
-      await Promise.all(Object.entries(manifest).map(async ([key, file]) => {
-        if (!file) return;
-        try {
-          const res = await fetch(`sounds/${file}`);
-          if (!res.ok) return;
-          this.buffers.set(key as SoundKey, await ctx.decodeAudioData(await res.arrayBuffer()));
-        } catch {
-          console.warn(`Could not load sound "${file}" for ${key}`);
-        }
+      await Promise.all(Object.entries(manifest).map(async ([key, files]) => {
+        const list = (Array.isArray(files) ? files : [files]).filter((f): f is string => !!f);
+        const decoded = await Promise.all(list.map(async file => {
+          try {
+            const res = await fetch(`sounds/${file}`);
+            return res.ok ? await ctx.decodeAudioData(await res.arrayBuffer()) : null;
+          } catch {
+            console.warn(`Could not load sound "${file}" for ${key}`);
+            return null;
+          }
+        }));
+        const ok = decoded.filter((b): b is AudioBuffer => !!b);
+        if (ok.length) this.buffers.set(key as SoundKey, ok);
       }));
     })();
     return this.loading;
@@ -126,8 +130,9 @@ export class SoundService {
   /** Play a custom file if one is loaded. Returns false so the caller can fall back to a synth sound. */
   private playFile(key: SoundKey): boolean {
     const ctx = this.audio();
-    const buffer = this.buffers.get(key);
-    if (!ctx || !buffer) return false;
+    const list = this.buffers.get(key);
+    if (!ctx || !list?.length) return false;
+    const buffer = list[Math.floor(Math.random() * list.length)];
     const src = ctx.createBufferSource();
     const gain = ctx.createGain();
     gain.gain.value = 0.8;
@@ -161,12 +166,9 @@ export class SoundService {
         break;
       case 'raise':
         this.chips(t, 6);
-        this.tone(440, t + 0.05, 0.18, 'triangle', 0.12, 660);
         break;
       case 'reraise':
         this.chips(t, 9);
-        this.tone(440, t + 0.05, 0.14, 'triangle', 0.13, 660);
-        this.tone(660, t + 0.2, 0.18, 'triangle', 0.13, 990);
         break;
       case 'allin':
         this.chips(t, 14);

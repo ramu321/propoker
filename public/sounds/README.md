@@ -1,6 +1,14 @@
-# Custom table sounds
+# Table sounds
 
-Drop audio files here and list them in `sounds.json`. Any event left as `null` uses the
+The bundled clips come from **Casino Audio by Kenney** (www.kenney.nl), released under
+CC0 / public domain. See `LICENSE-kenney-casino-audio.txt`. They were trimmed, volume-matched
+and converted to MP3; the flop, all-in and win sounds are layered from several clips.
+`check` and `yourTurn` use built-in synthesized sounds.
+
+## Changing sounds
+
+Drop audio files here and list them in `sounds.json`. A list of files plays a random one
+each time (e.g. `"call": ["call-1.mp3", "call-2.mp3"]`). Any event left as `null` uses the
 built-in synthesized sound, so you can add files one at a time.
 
 ```json
@@ -38,6 +46,6 @@ Voice callouts ("Raise!", "Flop!" …) are separate and can be switched off in t
 
 ## Licensing
 
-Files from paid libraries such as Soundsnap are licensed for use **inside** your app, but
+The Kenney clips are CC0 and can be shared freely. Files from paid libraries such as Soundsnap are licensed for use **inside** your app, but
 their license does not allow redistributing the raw files. Keep this GitHub repository
 **private** if you commit licensed sounds here.

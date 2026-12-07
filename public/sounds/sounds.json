@@ -1,17 +1,34 @@
 {
-  "deal": null,
-  "blind": null,
+  "deal": "deal.mp3",
+  "blind": [
+    "blind-1.mp3",
+    "blind-2.mp3"
+  ],
   "check": null,
-  "call": null,
-  "bet": null,
-  "raise": null,
-  "reraise": null,
-  "allin": null,
-  "fold": null,
-  "flop": null,
-  "turn": null,
-  "river": null,
-  "show": null,
-  "win": null,
+  "call": [
+    "call-1.mp3",
+    "call-2.mp3",
+    "call-3.mp3"
+  ],
+  "bet": [
+    "bet-1.mp3",
+    "bet-2.mp3",
+    "bet-3.mp3"
+  ],
+  "raise": [
+    "raise-1.mp3",
+    "raise-2.mp3"
+  ],
+  "reraise": "reraise.mp3",
+  "allin": "allin.mp3",
+  "fold": [
+    "fold-1.mp3",
+    "fold-2.mp3"
+  ],
+  "flop": "flop.mp3",
+  "turn": "turn.mp3",
+  "river": "river.mp3",
+  "show": "show.mp3",
+  "win": "win.mp3",
   "yourTurn": null
 }

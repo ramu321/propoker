@@ -41,7 +41,7 @@ To play from phones/laptops on the **same Wi-Fi**, see "Camera/mic need HTTPS" b
 - Video in each seat (your own is mirrored), with a mute indicator and a disconnected indicator
 - Profiles: username, emoji, and a profile photo (upload or take one). Photos are resized to 128 px and shared with the table
 - Personal hand history and stats (hands played, win rate, net chips, biggest win, best hand). Saved in your browser
-- Sounds for deal, check, call, bet, raise, re-raise, all-in, fold, flop, turn, river and wins, plus optional spoken callouts. Synthesized in the browser, so there are no audio files
+- Real card and chip sounds (Casino Audio by Kenney.nl, CC0) for deal, call, bet, raise, re-raise, all-in, fold, flop, turn, river and wins, plus optional spoken callouts. See `public/sounds/`
 - Pause/resume: the turn clock freezes and no new hand is dealt until someone resumes
 - Board labelled Flop / Turn / River, with the current street highlighted
 - Table chat and a hand-history log
@@ -117,3 +117,7 @@ test/engine.test.ts
 npm test
 ```
 Runs rules tests, 3,000 random hands checking chip totals, and room tests: hidden cards, turn enforcement, reconnect, timeouts, 9-seat cap, and 300 hands with players joining and leaving mid-hand.
+
+## Credits
+
+Card and chip sounds: *Casino Audio* by Kenney (www.kenney.nl), CC0.
