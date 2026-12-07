@@ -9,13 +9,15 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 function makeRoom(turnSeconds = 30) {
   const views = new Map<string, TableView>(); // socketId -> last view
   const left: string[] = [];
+  const photos = new Map<string, Record<string, string>>();
   const transport: Transport = {
     sendState: (sid, v) => views.set(sid, v),
+    sendPhotos: (sid, p) => photos.set(sid, p),
     peerLeft: (_r, peer) => left.push(peer),
   };
   const room = new Room('TEST01', { ...validateSettings({ bigBlind: 20 }), turnSeconds }, transport,
     { nextHandDelayMs: 1, disconnectGraceMs: 50, disconnectedTurnMs: 20 });
-  return { room, views, left };
+  return { room, views, left, photos };
 }
 
 function randomAction(v: TableView): PlayerAction {
@@ -37,8 +39,8 @@ async function main() {
     const b = room.join('sB', 'Bob', '🐻')!;
     const c = room.join('sC', 'Cara', '🐼')!;
     assert.equal(room.hostId, a.id);
-    assert.equal(room.start(b.id), 'Only the host can start the game');
-    assert.equal(room.start(a.id), null);
+    assert.equal(room.start('stranger'), 'Not at this table');
+    assert.equal(room.start(b.id), null, 'any player can start');
 
     const va = views.get('sA')!;
     const mine = va.players.find(p => p.id === a.id)!;
@@ -54,7 +56,7 @@ async function main() {
     for (const id of [a.id, b.id, c.id].filter(x => x !== current)) assert.equal(views.get(sid[id])!.legal, null);
     assert.ok(room.act(Object.keys(sid).find(x => x !== current)!, { type: 'fold' }), 'acting out of turn is rejected');
     room.dispose();
-    console.log('✓ host, privacy, turn enforcement');
+    console.log('✓ anyone can start, privacy, turn enforcement');
   }
 
   // ---- reconnect with token keeps seat & chips; grace period removal
@@ -88,8 +90,8 @@ async function main() {
     room.start(a.id);
     const cur = room.engine.currentPlayer!.id;
     room.act(cur, { type: 'raise', amount: 100 });
-    assert.equal(room.reset(b.id, {}), 'Only the host can reset the table');
-    assert.equal(room.reset(a.id, { smallBlind: 1, bigBlind: 2, startingChips: 500 }), null);
+    assert.equal(room.reset('stranger', {}), 'Not at this table');
+    assert.equal(room.reset(b.id, { smallBlind: 1, bigBlind: 2, startingChips: 500 }), null);
     assert.equal(room.phase, 'lobby');
     assert.equal(room.engine.isHandInProgress, false);
     assert.ok(room.engine.players.every(p => p.chips === 500 && p.totalCommitted === 0));
@@ -113,13 +115,68 @@ async function main() {
     console.log('✓ $1/$2 defaults, custom buy-in');
   }
 
+  // ---- pause freezes the table and clock
+  {
+    const { room, views } = makeRoom(1); // 1-second turns
+    const a = room.join('sA', 'A', '')!;
+    const b = room.join('sB', 'B', '')!;
+    assert.equal(room.pause(a.id, true), 'The game has not started');
+    room.start(a.id);
+    const cur = room.engine.currentPlayer!.id;
+    assert.equal(room.pause(b.id, true), null);
+    assert.equal(views.get('sA')!.paused, true);
+    assert.equal(views.get('sA')!.pausedBy, 'B');
+    assert.equal(views.get(cur === a.id ? 'sA' : 'sB')!.legal, null, 'no actions while paused');
+    assert.equal(room.act(cur, { type: 'call' }), 'The game is paused');
+    await sleep(1300);
+    assert.equal(room.engine.currentPlayer!.id, cur, 'clock frozen: no auto-fold while paused');
+    assert.equal(room.pause(a.id, false), null);
+    assert.equal(room.paused, false);
+    assert.ok(views.get('sA')!.turnRemainingMs! > 0);
+    assert.equal(room.act(cur, { type: 'call' }), null);
+    room.dispose();
+    console.log('✓ pause / resume');
+  }
+
+  // ---- profile: rename + photo validation, photos sent separately
+  {
+    const { room, views, photos } = makeRoom();
+    const okPhoto = 'data:image/jpeg;base64,' + 'A'.repeat(100);
+    const a = room.join('sA', 'A', '🦊', undefined, okPhoto)!;
+    room.join('sB', 'B', '', undefined, 'javascript:alert(1)');
+    assert.deepEqual(Object.keys(photos.get('sB')!), [a.id], 'only valid photos are shared');
+    room.updateProfile(a.id, { name: 'Ace<b>', avatar: '🐯', photo: null });
+    const me = views.get('sB')!.players.find(p => p.id === a.id)!;
+    assert.equal(me.name, 'Aceb');
+    assert.equal(me.avatar, '🐯');
+    assert.deepEqual(photos.get('sB'), {});
+    room.dispose();
+    console.log('✓ profiles & photos');
+  }
+
+  // ---- event kinds for sounds: raise then re-raise
+  {
+    const { room } = makeRoom();
+    const ids = ['A', 'B', 'C'].map((n, i) => room.join('s' + i, n, '')!.id);
+    room.start(ids[0]);
+    room.act(room.engine.currentPlayer!.id, { type: 'raise', amount: 60 });
+    room.act(room.engine.currentPlayer!.id, { type: 'raise', amount: 200 });
+    room.act(room.engine.currentPlayer!.id, { type: 'fold' });
+    const kinds = room.engine.log.map(l => l.kind).filter(k => k && k !== 'info');
+    assert.deepEqual(kinds.slice(0, 6), ['deal', 'blind', 'blind', 'raise', 'reraise', 'fold']);
+    room.dispose();
+    console.log('✓ event kinds (raise / re-raise)');
+  }
+
   // ---- table full
   {
     const { room } = makeRoom();
-    for (let i = 0; i < 9; i++) assert.ok(room.join('s' + i, 'P' + i, ''));
-    assert.equal(room.join('s9', 'Late', ''), null);
+    for (let i = 0; i < 10; i++) assert.ok(room.join('s' + i, 'P' + i, ''));
+    assert.equal(room.join('s10', 'Late', ''), null);
+    room.start([...room.members.keys()][3]);
+    assert.equal(room.engine.players.filter(p => p.holeCards.length === 2).length, 10, '10 players dealt');
     room.dispose();
-    console.log('✓ 9-seat limit');
+    console.log('✓ 10-seat limit');
   }
 
   // ---- turn timer auto-acts
@@ -165,7 +222,7 @@ async function main() {
       }
 
       // Occasionally someone joins or leaves mid-hand.
-      if (Math.random() < 0.01 && room.members.size < 9) {
+      if (Math.random() < 0.01 && room.members.size < 10) {
         add(next++);
         injected += room.settings.startingChips;
       }

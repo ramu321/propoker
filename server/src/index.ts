@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
 import { Server, Socket } from 'socket.io';
 import { ClientEvents, JoinResponse, ServerEvents } from '../../src/app/poker/protocol';
-import { Room, Transport, newRoomCode, sanitizeName, validateSettings } from './room';
+import { MAX_PLAYERS, Room, Transport, newRoomCode, sanitizeName, validateSettings } from './room';
 
 const PORT = Number(process.env.PORT) || 3000;
 const STATIC_DIR = resolve(__dirname, '../../dist/holdem-poker/browser');
@@ -61,6 +61,7 @@ function iceServers() {
 // ------------------------------------------------------------- Socket.IO
 
 const io = new Server<ClientEvents, ServerEvents>(http, {
+  maxHttpBufferSize: 200_000, // room for a small profile photo
   cors: { origin: process.env.CORS_ORIGIN?.split(',') ?? true },
 });
 
@@ -68,6 +69,7 @@ const rooms = new Map<string, Room>();
 
 const transport: Transport = {
   sendState: (socketId, view) => io.to(socketId).emit('room:state', view),
+  sendPhotos: (socketId, photos) => io.to(socketId).emit('room:photos', photos),
   peerLeft: (roomId, peerId) => io.to(roomId).emit('rtc:peer-left', peerId),
 };
 
@@ -75,10 +77,10 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
   let room: Room | null = null;
   let memberId: string | null = null;
 
-  const enter = (r: Room, name: string, avatar: string, token: string | undefined): JoinResponse => {
+  const enter = (r: Room, name: string, avatar: string, token: string | undefined, photo?: string | null): JoinResponse => {
     if (room && memberId) room.disconnect(memberId, socket.id);
-    const member = r.join(socket.id, name, avatar, token);
-    if (!member) return { ok: false, error: 'Table is full (9 players max)' };
+    const member = r.join(socket.id, name, avatar, token, photo);
+    if (!member) return { ok: false, error: `Table is full (${MAX_PLAYERS} players max)` };
     room = r;
     memberId = member.id;
     socket.join(r.id);
@@ -92,14 +94,14 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
     const id = newRoomCode(new Set(rooms.keys()));
     const r = new Room(id, validateSettings(req?.settings), transport);
     rooms.set(id, r);
-    ack(enter(r, sanitizeName(req?.name), String(req?.avatar ?? '').slice(0, 4), undefined));
+    ack(enter(r, sanitizeName(req?.name), String(req?.avatar ?? ''), undefined, req?.photo));
   });
 
   socket.on('room:join', (req, ack) => {
     if (typeof ack !== 'function') return;
     const r = rooms.get(String(req?.roomId ?? '').toUpperCase());
     if (!r) return ack({ ok: false, error: 'Room not found — check the code or create a new table' });
-    ack(enter(r, sanitizeName(req.name), String(req.avatar ?? '').slice(0, 4), req.token));
+    ack(enter(r, sanitizeName(req.name), String(req.avatar ?? ''), req.token, req.photo));
   });
 
   socket.on('room:leave', () => {
@@ -121,6 +123,11 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
   });
 
   socket.on('game:rebuy', () => room && memberId && room.rebuy(memberId));
+  socket.on('admin:pause', paused => {
+    const err = room && memberId ? room.pause(memberId, !!paused) : 'Not in a room';
+    if (err) socket.emit('room:error', err);
+  });
+  socket.on('profile:update', p => room && memberId && p && room.updateProfile(memberId, p));
   socket.on('admin:reset', changes => {
     const err = room && memberId ? room.reset(memberId, changes ?? {}) : 'Not in a room';
     if (err) socket.emit('room:error', err);

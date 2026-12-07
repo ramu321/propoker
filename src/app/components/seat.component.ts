@@ -16,6 +16,8 @@ import { VideoTileComponent } from './video-tile.component';
       <div class="tile" [class.has-video]="showVideo()">
         @if (showVideo()) {
           <app-video-tile [stream]="stream()" [mirror]="isMe()" />
+        } @else if (photo()) {
+          <img class="photo" [src]="photo()" alt="" />
         } @else {
           <div class="avatar">{{ player().avatar }}</div>
         }
@@ -60,6 +62,7 @@ import { VideoTileComponent } from './video-tile.component';
     .me .tile { --sw: calc(var(--seat-w, 110px) * 1.2); }
     .turn .tile { border-color: #ffd54a; box-shadow: 0 0 16px rgba(255,213,74,.7); }
     .winner .tile { border-color: #4ade80; box-shadow: 0 0 22px rgba(74,222,128,.9); }
+    .photo { width: 100%; height: 100%; object-fit: cover; border-radius: calc(var(--sw) * .11); }
     .avatar { font-size: calc(var(--sw) * .38); }
     .status { position: absolute; top: 4px; left: 6px; font-size: 13px; }
     .cards { position: absolute; bottom: -12%; right: calc(var(--card-w-small, 42px) * -1.1); display: flex; gap: 2px; }
@@ -89,6 +92,8 @@ import { VideoTileComponent } from './video-tile.component';
 export class SeatComponent {
   player = input.required<PublicPlayer>();
   stream = input<MediaStream | null>(null);
+  /** Profile picture (data URL) shown when the camera is off. */
+  photo = input<string | null>(null);
   isMe = input(false);
   /** Seats on the right half put their cards on the inner (left) side so they stay on screen. */
   cardsLeft = input(false);

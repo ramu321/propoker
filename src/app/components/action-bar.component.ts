@@ -42,6 +42,8 @@ import { GameService } from '../poker/game.service';
           }
         </div>
       </div>
+    } @else if (game.state()?.paused) {
+      <div class="bar waiting">⏸ Game paused — anyone can resume</div>
     } @else if (waiting()) {
       <div class="bar waiting">Waiting for {{ waiting() }}…</div>
     }

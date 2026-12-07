@@ -9,13 +9,16 @@ import { ActionBarComponent } from './action-bar.component';
 import { CardComponent } from './card.component';
 import { RemoteAudioComponent } from './remote-audio.component';
 import { SeatComponent } from './seat.component';
+import { ProfileComponent } from './profile.component';
+import { ProfileService } from '../poker/profile.service';
+import { SoundService } from '../poker/sound.service';
 
 export const APP_NAME = 'Poker Pros';
 
 @Component({
   selector: 'app-table',
   standalone: true,
-  imports: [SeatComponent, CardComponent, ActionBarComponent, RemoteAudioComponent, FormsModule],
+  imports: [SeatComponent, CardComponent, ActionBarComponent, RemoteAudioComponent, FormsModule, ProfileComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-remote-audio />
@@ -23,17 +26,32 @@ export const APP_NAME = 'Poker Pros';
       <div class="layout">
         <div class="main">
           <header>
-            <div class="title">♠ <span class="hide-sm">{{ appName }}</span></div>
+            <div class="title hide-sm">♠ {{ appName }}</div>
             <button class="code" (click)="copyInvite()" title="Copy invite link">
-              <b>{{ s.roomId }}</b> · {{ copied() ? 'Copied!' : 'Invite 🔗' }}
+              <b>{{ s.roomId }}</b> {{ copied() ? '✓' : '🔗' }}<span class="hide-sm"> {{ copied() ? 'Copied!' : 'Invite' }}</span>
             </button>
             <div class="meta hide-sm">
               @if (s.phase === 'playing') { Hand #{{ s.handNumber }} · } Blinds \${{ s.settings.smallBlind }}/\${{ s.settings.bigBlind }}
             </div>
             <div class="spacer"></div>
-            @if (game.isHost()) {
-              <button class="pill admin" (click)="openAdmin()" title="Host controls">⚙<span class="hide-sm"> Admin</span></button>
+            @if (s.phase === 'playing') {
+              <button class="round hide-sm" [class.warn]="s.paused" (click)="game.pause(!s.paused)" [title]="s.paused ? 'Resume game' : 'Pause game'">
+                {{ s.paused ? '▶️' : '⏸' }}
+              </button>
             }
+            <button class="pill admin" (click)="openAdmin()" title="Table controls">⚙<span class="hide-sm"> Admin</span></button>
+            <div class="sound-wrap">
+              <button class="round" [class.off]="!sound.effects() && !sound.voice()" (click)="soundMenu.set(!soundMenu())" title="Sound">
+                {{ sound.effects() || sound.voice() ? '🔊' : '🔈' }}
+              </button>
+              @if (soundMenu()) {
+                <div class="menu" (click)="$event.stopPropagation()">
+                  <label><input type="checkbox" [checked]="sound.effects()" (change)="sound.setEffects(!sound.effects())" /> Sound effects</label>
+                  <label><input type="checkbox" [checked]="sound.voice()" (change)="sound.setVoice(!sound.voice())" /> Voice callouts</label>
+                  <button class="test" (click)="sound.play('reraise')">▶ Test</button>
+                </div>
+              }
+            </div>
             <button class="round" [class.off]="!media.micOn()" (click)="media.toggleMic()" [title]="media.micOn() ? 'Mute' : 'Unmute'">
               {{ media.micOn() ? '🎙️' : '🔇' }}
             </button>
@@ -42,6 +60,9 @@ export const APP_NAME = 'Poker Pros';
             </button>
             <button class="round chat-btn" [class.active]="panelOpen()" (click)="togglePanel()" [title]="panelOpen() ? 'Hide chat' : 'Show chat'">
               💬 @if (unread() > 0 && !panelOpen()) { <span class="dot">{{ unread() > 9 ? '9+' : unread() }}</span> }
+            </button>
+            <button class="me-btn" (click)="profileTab.set('profile')" title="Profile & hand history">
+              @if (profiles.profile().photo) { <img [src]="profiles.profile().photo" alt="" /> } @else { {{ game.me()?.avatar ?? '🙂' }} }
             </button>
             <button class="ghost" (click)="game.leave()" title="Leave table">⏏<span class="hide-sm"> Leave</span></button>
           </header>
@@ -54,18 +75,16 @@ export const APP_NAME = 'Poker Pros';
                 <div class="center">
                   @if (s.phase === 'lobby') {
                     <div class="waiting">
-                      <div class="big">{{ s.players.length }} / 9 seated</div>
+                      <div class="big">{{ s.players.length }} / {{ s.maxPlayers }} seated</div>
                       <div>Share the invite link — friends join with code <b>{{ s.roomId }}</b></div>
                       <div class="muted">Blinds \${{ s.settings.smallBlind }}/\${{ s.settings.bigBlind }} · Buy-in \${{ s.settings.startingChips.toLocaleString() }}</div>
-                      @if (game.isHost()) {
-                        <button class="start" [disabled]="s.players.length < 2" (click)="game.start()">
-                          {{ s.players.length < 2 ? 'Waiting for a friend…' : 'Deal the cards' }}
-                        </button>
-                      } @else {
-                        <div class="muted">Waiting for the host to start…</div>
-                      }
+                      <button class="start" [disabled]="s.players.length < 2" (click)="game.start()">
+                        {{ s.players.length < 2 ? 'Waiting for a friend…' : 'Deal the cards' }}
+                      </button>
+                      <div class="muted">Anyone at the table can deal once everyone has joined.</div>
                     </div>
                   } @else {
+                    <div class="street-name">{{ streetName() }}</div>
                     <div class="pot">
                       @if (s.street === 'showdown' && s.pots.length > 1) {
                         @for (p of s.pots; track $index) {
@@ -76,10 +95,25 @@ export const APP_NAME = 'Poker Pros';
                       }
                     </div>
                     <div class="board">
-                      @for (c of s.board; track $index) { <app-card [card]="c" [highlight]="isWinningCard(c)" /> }
-                      @for (slot of emptySlots(); track $index) { <div class="slot"></div> }
+                      @for (g of boardGroups(); track g.label) {
+                        <div class="street" [class.current]="g.current" [class.dealt]="g.dealt">
+                          <div class="street-cards">
+                            @for (c of g.cards; track $index) {
+                              @if (c) { <app-card [card]="c" [highlight]="isWinningCard(c)" /> } @else { <div class="slot"></div> }
+                            }
+                          </div>
+                          <div class="street-label">{{ g.label }}</div>
+                        </div>
+                      }
                     </div>
                     @if (banner(); as b) { <div class="banner">{{ b }}</div> }
+                  }
+                  @if (s.paused) {
+                    <div class="paused">
+                      <div class="big">⏸ Game paused</div>
+                      <div>by {{ s.pausedBy }}</div>
+                      <button class="start" (click)="game.pause(false)">▶ Resume</button>
+                    </div>
                   }
                 </div>
               </div>
@@ -87,7 +121,7 @@ export const APP_NAME = 'Poker Pros';
               @for (seat of seats(); track seat.player.id) {
                 <app-seat
                   [style.left.%]="seat.x" [style.top.%]="seat.y"
-                  [player]="seat.player" [stream]="seat.stream"
+                  [player]="seat.player" [stream]="seat.stream" [photo]="seat.photo"
                   [isMe]="seat.player.id === s.youId" [cardsLeft]="seat.x > 55" [isHost]="seat.player.id === s.hostId"
                   [isTurn]="s.currentPlayerId === seat.player.id"
                   [isDealer]="s.phase === 'playing' && seat.index === s.dealerIndex"
@@ -141,12 +175,21 @@ export const APP_NAME = 'Poker Pros';
           }
         </aside>
 
+        @if (profileTab(); as t) {
+          <app-profile [initialTab]="t" (closed)="profileTab.set(null)" />
+        }
         @if (adminOpen()) {
           <div class="modal-scrim" (click)="adminOpen.set(false)">
             <div class="modal" (click)="$event.stopPropagation()">
-              <h2>⚙ Host controls</h2>
-              <p class="muted">Reset gives every player a fresh stack and returns the table to the lobby.
-                Use it once everyone has joined, then press <b>Deal the cards</b>.</p>
+              <h2>⚙ Table controls</h2>
+              <p class="muted">Anyone at the table can use these.</p>
+              @if (s.phase === 'playing') {
+                <button class="pause-btn" (click)="game.pause(!s.paused); adminOpen.set(false)">
+                  {{ s.paused ? '▶ Resume game' : '⏸ Pause game' }}
+                </button>
+              }
+              <h3>Reset chips &amp; restart</h3>
+              <p class="muted">Gives every player a fresh stack and returns to the lobby. Use it once everyone has joined, then press <b>Deal the cards</b>.</p>
               <div class="grid">
                 <label>Small blind ($)<input type="number" min="1" [(ngModel)]="adminSb" /></label>
                 <label>Big blind ($)<input type="number" min="2" [(ngModel)]="adminBb" /></label>
@@ -181,6 +224,13 @@ export const APP_NAME = 'Poker Pros';
     .spacer { flex: 1; }
     .round, .pill { height: 38px; min-width: 38px; border-radius: 19px; border: 1px solid #3c3360; background: #2c2547; color: #fff; font-size: 17px; cursor: pointer; position: relative; padding: 0 9px; }
     .round.off { background: #7f1d1d; border-color: #b91c1c; }
+    .round.warn { background: #92400e; border-color: #f59e0b; }
+    .sound-wrap { position: relative; }
+    .menu { position: absolute; right: 0; top: 44px; z-index: 30; background: #161127; border: 1px solid #3c3360; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 180px; box-shadow: 0 10px 30px rgba(0,0,0,.6); font-size: 14px; }
+    .menu label { display: flex; gap: 8px; align-items: center; color: #e8e4ff; white-space: nowrap; cursor: pointer; }
+    .menu .test { background: #2c2547; border: 1px solid #3c3360; color: #fff; border-radius: 8px; padding: 6px; cursor: pointer; }
+    .me-btn { width: 38px; height: 38px; border-radius: 50%; border: 2px solid #7c4dff; background: #2c2547; overflow: hidden; padding: 0; font-size: 20px; cursor: pointer; flex-shrink: 0; }
+    .me-btn img { width: 100%; height: 100%; object-fit: cover; }
     .round.active { border-color: #7c4dff; }
     .pill.admin { font-size: 14px; font-weight: 700; background: #3b2a6b; border-color: #7c4dff; }
     .dot { position: absolute; top: -4px; right: -4px; background: #e11d48; color: #fff; font: 800 10px/16px system-ui; min-width: 16px; height: 16px; border-radius: 8px; padding: 0 3px; }
@@ -195,7 +245,7 @@ export const APP_NAME = 'Poker Pros';
     .table {
       position: absolute; inset: 0; container-type: size;
       --seat-w: clamp(64px, min(11cqw, 15cqh), 190px);
-      --card-w: clamp(40px, min(12.5cqw, 15cqh), 130px);
+      --card-w: clamp(34px, min(10.5cqw, 15cqh), 130px);
       --card-w-small: clamp(24px, min(3.6cqw, 6.5cqh), 62px);
       --card-w-me: clamp(34px, min(5.5cqw, 10cqh), 96px);
     }
@@ -213,8 +263,23 @@ export const APP_NAME = 'Poker Pros';
     .start:disabled { opacity: .6; cursor: default; }
     .start.full { width: 100%; margin-top: 12px; }
     .muted { color: #a99fd0; font-size: 13px; }
-    .pot { display: flex; gap: 10px; background: rgba(0,0,0,.35); color: #ffd54a; font-weight: 800; padding: 4px 16px; border-radius: 14px; font-size: clamp(14px, 2.6cqh, 24px); }
-    .board { display: flex; gap: clamp(4px, .8cqw, 12px); }
+    .pot {
+      display: flex; gap: 14px; background: rgba(0,0,0,.45); color: #ffd54a; font-weight: 900;
+      padding: .25em .9em; border-radius: 999px; font-size: clamp(20px, 4.4cqh, 40px);
+      box-shadow: inset 0 0 0 2px rgba(255,213,74,.35); text-shadow: 0 2px 6px rgba(0,0,0,.5);
+    }
+    .street-name { color: rgba(255,255,255,.75); font-weight: 800; letter-spacing: .18em; text-transform: uppercase; font-size: clamp(11px, 1.8cqh, 16px); }
+    .board { display: flex; gap: clamp(8px, 1.6cqw, 22px); align-items: flex-start; }
+    .street { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .street-cards { display: flex; gap: clamp(4px, .8cqw, 12px); }
+    .street-label {
+      font-size: clamp(10px, 1.6cqh, 15px); font-weight: 800; letter-spacing: .14em; text-transform: uppercase;
+      color: rgba(255,255,255,.35); border-top: 2px solid rgba(255,255,255,.18); padding-top: 3px; width: 100%; text-align: center;
+    }
+    .street.dealt .street-label { color: rgba(255,255,255,.75); border-color: rgba(255,255,255,.45); }
+    .street.current .street-label { color: #ffd54a; border-color: #ffd54a; }
+    .paused { position: absolute; inset: 0; border-radius: 999px; background: rgba(8,5,20,.72); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #fff; z-index: 3; }
+    .paused .big { font-size: clamp(20px, 4.5cqh, 38px); font-weight: 900; }
     .slot { width: var(--card-w); height: calc(var(--card-w) * 1.42); border-radius: calc(var(--card-w) * .12); border: 2px dashed rgba(255,255,255,.18); }
     .banner { background: rgba(0,0,0,.55); color: #4ade80; font-weight: 800; padding: 6px 14px; border-radius: 10px; animation: pop .4s; font-size: clamp(13px, 2.2cqh, 20px); max-width: 60cqw; }
     .bet { position: absolute; transform: translate(-50%, -50%); z-index: 1; display: flex; align-items: center; gap: 4px; color: #fff; font-weight: 700; font-size: clamp(12px, 1.8cqh, 16px); background: rgba(0,0,0,.4); padding: 2px 8px 2px 3px; border-radius: 12px; }
@@ -240,6 +305,8 @@ export const APP_NAME = 'Poker Pros';
     .modal-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(5,3,12,.7); display: grid; place-items: center; padding: 16px; }
     .modal { width: min(420px, 100%); background: #161127; border: 1px solid #3c3360; border-radius: 16px; padding: 20px; box-shadow: 0 30px 60px rgba(0,0,0,.6); color: #e8e4ff; }
     .modal h2 { margin: 0 0 6px; font-size: 18px; }
+    .modal h3 { margin: 16px 0 2px; font-size: 15px; }
+    .pause-btn { width: 100%; margin-top: 8px; padding: 12px; border-radius: 10px; border: 1px solid #f59e0b; background: #78350f; color: #fff; font-weight: 800; font-size: 15px; cursor: pointer; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
     .grid .wide { grid-column: span 2; }
     .grid label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: #cfc6f5; }
@@ -256,10 +323,12 @@ export const APP_NAME = 'Poker Pros';
       .panel { display: flex; position: fixed; inset: auto 0 0 0; height: 55dvh; width: auto; z-index: 20; border-left: 0; border-top: 1px solid #2a2342; transform: translateY(100%); transition: transform .25s; }
       .panel.open { transform: none; }
       .main { padding: 4px 6px 2px; }
-      header { gap: 5px; }
+      header { gap: 4px; }
+      .code { padding: 6px 7px; font-size: 12px; }
       .round, .pill { height: 34px; min-width: 34px; font-size: 15px; padding: 0 6px; }
       .ghost { padding: 7px 9px; }
       .felt { inset: 14% 13%; }
+      .me-btn { width: 34px; height: 34px; }
     }
     @keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
   `],
@@ -273,6 +342,10 @@ export class TableComponent {
   tab = signal<'chat' | 'log'>('chat');
   panelOpen = signal(this.initialPanelState());
   adminOpen = signal(false);
+  soundMenu = signal(false);
+  profileTab = signal<'profile' | 'history' | null>(null);
+  sound = inject(SoundService);
+  profiles = inject(ProfileService);
   draft = '';
   adminSb = 1;
   adminBb = 2;
@@ -291,7 +364,7 @@ export class TableComponent {
   turnFraction = computed(() => {
     const s = this.game.state();
     if (!s?.turnRemainingMs) return null;
-    const left = s.turnRemainingMs - (this.now() - this.game.receivedAt());
+    const left = s.paused ? s.turnRemainingMs : s.turnRemainingMs - (this.now() - this.game.receivedAt());
     return Math.max(0, Math.min(1, left / (s.settings.turnSeconds * 1000)));
   });
 
@@ -301,6 +374,7 @@ export class TableComponent {
     if (!s) return [];
     const local = this.media.localStream();
     const remote = this.media.remoteStreams();
+    const photos = this.game.photos();
     const n = s.players.length;
     const meIdx = Math.max(0, s.players.findIndex(p => p.id === s.youId));
     const [rx, ry] = [42, 38];
@@ -310,6 +384,7 @@ export class TableComponent {
       return {
         player, index,
         stream: player.id === s.youId ? local : remote[player.id] ?? null,
+        photo: photos[player.id] ?? null,
         x: 50 + rx * cos, y: 50 + ry * sin,
         bx: 50 + rx * 0.66 * cos, by: 50 + ry * 0.6 * sin,
         winner: s.winners.find(w => w.playerId === player.id) ?? null,
@@ -317,7 +392,23 @@ export class TableComponent {
     });
   });
 
-  emptySlots = computed(() => (this.game.state()?.phase === 'playing' ? Array(5 - (this.game.state()?.board.length ?? 0)) : []));
+  /** Board split into Flop / Turn / River groups with labels. */
+  boardGroups = computed(() => {
+    const s = this.game.state();
+    const b = s?.board ?? [];
+    const street = s?.street;
+    const at = (i: number) => b[i] ?? null;
+    return [
+      { label: 'Flop', cards: [at(0), at(1), at(2)], dealt: b.length >= 3, current: street === 'flop' },
+      { label: 'Turn', cards: [at(3)], dealt: b.length >= 4, current: street === 'turn' },
+      { label: 'River', cards: [at(4)], dealt: b.length >= 5, current: street === 'river' },
+    ];
+  });
+
+  streetName = computed(() => {
+    const st = this.game.state()?.street;
+    return { waiting: '', preflop: 'Pre-flop', flop: 'Flop', turn: 'Turn', river: 'River', showdown: 'Showdown' }[st ?? 'waiting'];
+  });
 
   banner = computed(() => {
     const s = this.game.state();

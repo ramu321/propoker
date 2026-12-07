@@ -1,7 +1,9 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { MediaService } from './media.service';
+import { ProfileService } from './profile.service';
+import { SoundService } from './sound.service';
 import { PlayerAction } from './models';
-import { JoinResponse, RoomSettings, TableView } from './protocol';
+import { JoinResponse, ProfileUpdate, RoomSettings, TableView } from './protocol';
 import { SocketService } from './socket.service';
 
 interface Saved {
@@ -18,6 +20,8 @@ interface Saved {
 export class GameService {
   private sockets = inject(SocketService);
   private media = inject(MediaService);
+  private sound = inject(SoundService);
+  private profiles = inject(ProfileService);
   private socket = this.sockets.socket;
   private roomId: string | null = null;
 
@@ -25,6 +29,8 @@ export class GameService {
   /** Local time the latest view arrived (for the turn countdown). */
   readonly receivedAt = signal(0);
   readonly error = signal<string | null>(null);
+  /** Profile photos by player id. */
+  readonly photos = signal<Record<string, string>>({});
   readonly connected = this.sockets.connected;
 
   readonly me = computed(() => {
@@ -39,7 +45,10 @@ export class GameService {
     this.socket.on('room:state', view => {
       this.state.set(view);
       this.receivedAt.set(Date.now());
+      this.sound.onView(view);
+      this.profiles.onView(view);
     });
+    this.socket.on('room:photos', photos => this.photos.set(photos ?? {}));
     this.socket.on('room:error', msg => this.flash(msg));
     // After a network blip, silently re-join with our token and re-establish calls.
     this.socket.on('connect', () => {
@@ -48,7 +57,8 @@ export class GameService {
   }
 
   async createRoom(name: string, avatar: string, settings: RoomSettings): Promise<boolean> {
-    const res = await this.socket.timeout(8000).emitWithAck('room:create', { name, avatar, settings }).catch(() => null);
+    const photo = this.profiles.profile().photo;
+    const res = await this.socket.timeout(8000).emitWithAck('room:create', { name, avatar, settings, photo }).catch(() => null);
     return this.handleJoin(res, name, avatar);
   }
 
@@ -62,6 +72,7 @@ export class GameService {
         name: name || saved?.name || 'Player',
         avatar: avatar || saved?.avatar || '🙂',
         token: saved?.token,
+        photo: this.profiles.profile().photo,
       })
       .catch(() => null);
     if (silent && !res?.ok) {
@@ -93,13 +104,17 @@ export class GameService {
     this.media.stop();
     this.roomId = null;
     this.state.set(null);
+    this.photos.set({});
     history.replaceState(null, '', location.pathname);
   }
 
   start(): void { this.socket.emit('game:start'); }
+  /** Any player can pause / resume. */
+  pause(paused: boolean): void { this.socket.emit('admin:pause', paused); }
+  updateProfile(p: ProfileUpdate): void { if (this.state()) this.socket.emit('profile:update', p); }
   act(action: PlayerAction): void { if (this.isMyTurn()) this.socket.emit('game:act', action); }
   rebuy(): void { this.socket.emit('game:rebuy'); }
-  /** Host only: new stacks (and optionally blinds), back to the lobby. */
+  /** New stacks for everyone (and optionally blinds), back to the lobby. */
   resetTable(changes: Partial<RoomSettings>): void { this.socket.emit('admin:reset', changes); }
   chat(text: string): void { if (text.trim()) this.socket.emit('chat:send', text); }
 

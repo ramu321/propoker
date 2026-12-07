@@ -28,7 +28,7 @@ To play from phones/laptops on the **same Wi-Fi**, see "Camera/mic need HTTPS" b
              └──── WebRTC audio/video ─┘   (direct, peer-to-peer)
 ```
 
-1. **Rooms:** `room:create` gives you a 6-character code. Up to 9 players per table. The creator is the host (★) and presses **Deal the cards**.
+1. **Rooms:** `room:create` gives you a 6-character code. Up to 10 players per table. The creator is marked with a ★, but **every player** can use the table controls: deal, pause/resume, and reset chips/blinds.
 2. **Server is the source of truth:** clients send intentions (`game:act`, `game:start`, `game:rebuy`). Each player receives a personal `TableView` that hides everyone else's hole cards until showdown.
 3. **Turn clock:** each player has 20/30/60 s (chosen at creation). When time runs out the server auto-checks or folds. Disconnected players get 5 s.
 4. **Reconnects:** a token in `localStorage` puts you back in your seat with your chips after a refresh or network drop. Seats are held for 2 minutes.
@@ -39,6 +39,11 @@ To play from phones/laptops on the **same Wi-Fi**, see "Camera/mic need HTTPS" b
 
 - Full NLHE rules: blinds, heads-up blinds, min-raise, short all-ins that don't reopen betting, side pots, split pots, odd chips, dead money
 - Video in each seat (your own is mirrored), with a mute indicator and a disconnected indicator
+- Profiles: username, emoji, and a profile photo (upload or take one). Photos are resized to 128 px and shared with the table
+- Personal hand history and stats (hands played, win rate, net chips, biggest win, best hand). Saved in your browser
+- Sounds for deal, check, call, bet, raise, re-raise, all-in, fold, flop, turn, river and wins, plus optional spoken callouts. Synthesized in the browser, so there are no audio files
+- Pause/resume: the turn clock freezes and no new hand is dealt until someone resumes
+- Board labelled Flop / Turn / River, with the current street highlighted
 - Table chat and a hand-history log
 - Invite link (uses the native share sheet on phones)
 - Rebuy when you're busted

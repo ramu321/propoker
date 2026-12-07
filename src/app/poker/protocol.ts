@@ -33,6 +33,10 @@ export interface TableView {
   youId: string;
   hostId: string;
   phase: 'lobby' | 'playing';
+  /** Any player can pause; while paused nobody can act and the clock is frozen. */
+  paused: boolean;
+  pausedBy: string | null;
+  maxPlayers: number;
   settings: RoomSettings;
   players: PublicPlayer[];
   board: Card[];
@@ -58,6 +62,8 @@ export interface JoinRequest {
   roomId: string;
   name: string;
   avatar: string;
+  /** Small data-URL profile picture (optional). */
+  photo?: string | null;
   /** Reconnect token from a previous session in this room. */
   token?: string;
 }
@@ -65,6 +71,7 @@ export interface JoinRequest {
 export interface CreateRequest {
   name: string;
   avatar: string;
+  photo?: string | null;
   settings: RoomSettings;
 }
 
@@ -88,6 +95,13 @@ export interface IceCandidate {
   usernameFragment?: string | null;
 }
 
+export interface ProfileUpdate {
+  name?: string;
+  avatar?: string;
+  /** Data URL, or null to remove the photo. Omit to leave unchanged. */
+  photo?: string | null;
+}
+
 export interface MediaState {
   mic: boolean;
   cam: boolean;
@@ -101,8 +115,11 @@ export interface ClientEvents {
   'game:start': () => void;
   'game:act': (action: PlayerAction) => void;
   'game:rebuy': () => void;
-  /** Host only: abort the current hand, reset every stack (optionally new blinds/buy-in) and return to the lobby. */
+  /** Any player: abort the current hand, reset every stack (optionally new blinds/buy-in) and return to the lobby. */
   'admin:reset': (settings: Partial<RoomSettings>) => void;
+  /** Anyone: pause (true) or resume (false). */
+  'admin:pause': (paused: boolean) => void;
+  'profile:update': (profile: ProfileUpdate) => void;
   'chat:send': (text: string) => void;
   'media:state': (state: MediaState) => void;
   'rtc:signal': (signal: RtcSignal) => void;
@@ -111,6 +128,8 @@ export interface ClientEvents {
 /** Server → client */
 export interface ServerEvents {
   'room:state': (view: TableView) => void;
+  /** Profile photos by player id (sent on join/leave/photo change, not with every state update). */
+  'room:photos': (photos: Record<string, string>) => void;
   'room:error': (message: string) => void;
   'rtc:signal': (signal: RtcSignal) => void;
   'rtc:peer-left': (peerId: string) => void;

@@ -66,7 +66,14 @@ export interface GameConfig {
   startingChips: number;
 }
 
+/** Structured tag on a log entry so clients can play sounds / animations without parsing text. */
+export type EventKind =
+  | 'deal' | 'blind' | 'fold' | 'check' | 'call' | 'bet' | 'raise' | 'reraise' | 'allin'
+  | 'flop' | 'turn' | 'river' | 'show' | 'win' | 'info';
+
 export interface LogEntry {
   id: number;
   text: string;
+  kind?: EventKind;
+  playerId?: string;
 }

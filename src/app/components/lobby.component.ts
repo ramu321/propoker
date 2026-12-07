@@ -2,13 +2,13 @@ import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/cor
 import { FormsModule } from '@angular/forms';
 import { GameService } from '../poker/game.service';
 import { MediaService } from '../poker/media.service';
-
-const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', '🐙', '🤠', '👽', '🤖', '🦄'];
+import { ProfileService } from '../poker/profile.service';
+import { AVATARS, ProfileComponent } from './profile.component';
 
 @Component({
   selector: 'app-lobby',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, ProfileComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="lobby">
@@ -22,9 +22,19 @@ const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', '🐙',
           <button [class.active]="mode() === 'create'" (click)="mode.set('create')">Create a table</button>
         </div>
 
-        <label>Your name
-          <input [(ngModel)]="name" maxlength="16" placeholder="e.g. Ram" />
-        </label>
+        <div class="me">
+          <button class="me-photo" (click)="profileTab.set('profile')" title="Edit profile">
+            @if (profiles.profile().photo) { <img [src]="profiles.profile().photo" alt="" /> } @else { <span>{{ avatar }}</span> }
+            <i>✎</i>
+          </button>
+          <label>Your name
+            <input [(ngModel)]="name" maxlength="16" placeholder="e.g. Ram" />
+          </label>
+        </div>
+        <div class="me-links">
+          <button class="link" (click)="profileTab.set('profile')">📷 Photo &amp; profile</button>
+          <button class="link" (click)="profileTab.set('history')">🃏 My hand history ({{ profiles.history().length }})</button>
+        </div>
         <div class="avatars">
           @for (a of avatars; track a) {
             <button type="button" [class.sel]="avatar === a" (click)="avatar = a">{{ a }}</button>
@@ -68,6 +78,9 @@ const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', '🐙',
         @if (!game.connected()) { <div class="muted">Connecting to server…</div> }
       </div>
     </div>
+    @if (profileTab(); as t) {
+      <app-profile [initialTab]="t" (closed)="onProfileClosed()" />
+    }
   `,
   styles: [`
     .lobby { min-height: 100dvh; display: grid; place-items: center; padding: 16px; overflow-y: auto;
@@ -86,6 +99,12 @@ const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', '🐙',
     label.check { flex-direction: row; align-items: center; flex: 0; white-space: nowrap; font-size: 14px; }
     input:not([type=checkbox]), select { padding: 10px; border-radius: 8px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; font-size: 16px; }
     .code { text-transform: uppercase; letter-spacing: 4px; font-weight: 800; text-align: center; }
+    .me { display: flex; gap: 14px; align-items: flex-end; }
+    .me-photo { position: relative; width: 64px; height: 64px; border-radius: 50%; border: 3px solid #7c4dff; background: #2c2547; overflow: hidden; display: grid; place-items: center; font-size: 32px; cursor: pointer; flex-shrink: 0; padding: 0; }
+    .me-photo img { width: 100%; height: 100%; object-fit: cover; }
+    .me-photo i { position: absolute; bottom: 0; right: 0; left: 0; background: rgba(0,0,0,.55); color: #fff; font-size: 11px; font-style: normal; }
+    .me-links { display: flex; gap: 14px; flex-wrap: wrap; }
+    .link { background: none; border: 0; color: #c4b5fd; font-size: 13px; cursor: pointer; padding: 0; text-decoration: underline; }
     .avatars { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
     .avatars button { font-size: 22px; padding: 4px; border-radius: 8px; border: 2px solid transparent; background: #0e0b1a; cursor: pointer; }
     .avatars button.sel { border-color: #7c4dff; background: #2c2547; }
@@ -100,14 +119,17 @@ const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', '🐙',
 export class LobbyComponent {
   game = inject(GameService);
   private media = inject(MediaService);
+  profiles = inject(ProfileService);
+  /** Which profile tab is open (null = closed). */
+  profileTab = signal<'profile' | 'history' | null>(null);
 
   readonly avatars = AVATARS;
   readonly blinds = [[1, 2], [2, 5], [5, 10], [10, 20], [25, 50], [50, 100]];
   mode = signal<'join' | 'create'>('create');
   busy = signal(false);
 
-  name = localStorage.getItem('poker:name') ?? '';
-  avatar = localStorage.getItem('poker:avatar') ?? AVATARS[0];
+  name = this.profiles.profile().name;
+  avatar = this.profiles.profile().avatar || AVATARS[0];
   code = '';
   blindLevel = 0; // $1 / $2
   buyIn = 200;
@@ -131,10 +153,16 @@ export class LobbyComponent {
     return Math.floor((Number(this.buyIn) || 0) / this.blinds[this.blindLevel][1]);
   }
 
+  onProfileClosed(): void {
+    // Pick up anything changed in the profile dialog.
+    this.name = this.profiles.profile().name || this.name;
+    this.avatar = this.profiles.profile().avatar;
+    this.profileTab.set(null);
+  }
+
   async go(): Promise<void> {
     this.busy.set(true);
-    localStorage.setItem('poker:name', this.name.trim());
-    localStorage.setItem('poker:avatar', this.avatar);
+    this.profiles.save({ ...this.profiles.profile(), name: this.name.trim(), avatar: this.avatar });
     // Ask for camera/mic first so the stream is ready when calls start.
     if (this.useCam || this.useMic) await this.media.start(this.useCam, this.useMic);
 

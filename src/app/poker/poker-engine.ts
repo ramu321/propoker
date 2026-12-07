@@ -1,7 +1,7 @@
 import { Deck, cardToString } from './deck';
 import { evaluateHand } from './hand-evaluator';
 import {
-  Card, GameConfig, LegalActions, LogEntry, Player, PlayerAction, Pot, Street, Winner,
+  Card, EventKind, GameConfig, LegalActions, LogEntry, Player, PlayerAction, Pot, Street, Winner,
 } from './models';
 
 /**
@@ -26,6 +26,8 @@ export class PokerEngine {
   private deck = new Deck();
   private logId = 0;
   private leaving = new Set<string>();
+  /** Bets/raises this street (the big blind counts as the opening bet preflop). */
+  private aggression = 0;
 
   constructor(public config: GameConfig) {}
 
@@ -168,7 +170,8 @@ export class PokerEngine {
     this.pots = [];
     this.winners = [];
     this.deck.reset();
-    this.addLog(`— Hand #${this.handNumber} —`);
+    this.addLog(`— Hand #${this.handNumber} —`, 'deal');
+    this.aggression = 1;
 
     this.dealerIndex = this.nextActiveIndex(this.dealerIndex);
     const active = this.players.filter(p => !p.folded);
@@ -204,7 +207,7 @@ export class PokerEngine {
   private postBlind(p: Player, amount: number, label: string): void {
     const paid = this.commit(p, amount);
     p.lastAction = `${label} ${paid}`;
-    this.addLog(`${p.name} posts ${label} ${paid}`);
+    this.addLog(`${p.name} posts ${label} ${paid}`, 'blind', p.id);
   }
 
   private commit(p: Player, amount: number): number {
@@ -246,20 +249,20 @@ export class PokerEngine {
       case 'fold':
         p.folded = true;
         p.lastAction = 'Fold';
-        this.addLog(`${p.name} folds`);
+        this.addLog(`${p.name} folds`, 'fold', p.id);
         break;
 
       case 'check':
         if (!legal.canCheck) throw new Error('Cannot check');
         p.lastAction = 'Check';
-        this.addLog(`${p.name} checks`);
+        this.addLog(`${p.name} checks`, 'check', p.id);
         break;
 
       case 'call': {
         if (!legal.canCall) throw new Error('Nothing to call');
         const paid = this.commit(p, legal.callAmount);
         p.lastAction = p.allIn ? `All-in ${p.bet}` : `Call ${paid}`;
-        this.addLog(`${p.name} ${p.allIn ? 'calls all-in' : 'calls'} ${paid}`);
+        this.addLog(`${p.name} ${p.allIn ? 'calls all-in' : 'calls'} ${paid}`, p.allIn ? 'allin' : 'call', p.id);
         break;
       }
 
@@ -290,9 +293,12 @@ export class PokerEngine {
           for (const o of this.players) if (o !== p) o.hasActed = false;
         }
         this.currentBet = target;
-        const verb = p.allIn ? 'All-in' : wasBet ? 'Bet' : 'Raise';
+        this.aggression = wasBet ? 1 : this.aggression + 1;
+        const kind: EventKind = p.allIn ? 'allin' : wasBet ? 'bet' : this.aggression >= 3 ? 'reraise' : 'raise';
+        const verb = { allin: 'All-in', bet: 'Bet', raise: 'Raise', reraise: 'Re-raise' }[kind as 'allin'];
         p.lastAction = `${verb} ${target}`;
-        this.addLog(`${p.name} ${p.allIn ? 'goes all-in' : wasBet ? 'bets' : 'raises to'} ${target}`);
+        const text = { allin: 'goes all-in', bet: 'bets', raise: 'raises to', reraise: 're-raises to' }[kind as 'allin'];
+        this.addLog(`${p.name} ${text} ${target}`, kind, p.id);
         break;
       }
     }
@@ -330,6 +336,7 @@ export class PokerEngine {
       p.hasActed = false;
     }
     this.currentBet = 0;
+    this.aggression = 0;
     this.minRaise = this.config.bigBlind;
     this.currentIndex = -1;
 
@@ -355,7 +362,7 @@ export class PokerEngine {
     this.deck.deal(); // burn
     for (let i = 0; i < count; i++) this.board.push(this.deck.deal());
     this.street = street;
-    this.addLog(`${street.toUpperCase()}: ${this.board.map(cardToString).join(' ')}`);
+    this.addLog(`${street.toUpperCase()}: ${this.board.map(cardToString).join(' ')}`, street as EventKind);
   }
 
   private awardUncontested(winner: Player): void {
@@ -363,7 +370,7 @@ export class PokerEngine {
     winner.chips += amount;
     this.winners = [{ playerId: winner.id, amount, handName: '', bestCards: [] }];
     this.pots = [{ amount, eligible: [winner.id] }];
-    this.addLog(`${winner.name} wins ${amount}`);
+    this.addLog(`${winner.name} wins ${amount}`, 'win', winner.id);
     this.finishHand();
   }
 
@@ -396,11 +403,11 @@ export class PokerEngine {
 
     for (const p of live) {
       const r = results.get(p.id)!;
-      this.addLog(`${p.name} shows ${p.holeCards.map(cardToString).join(' ')} (${r.name})`);
+      this.addLog(`${p.name} shows ${p.holeCards.map(cardToString).join(' ')} (${r.name})`, 'show', p.id);
     }
     this.winners = [...totals.values()];
     for (const w of this.winners) {
-      this.addLog(`${this.find(w.playerId)!.name} wins ${w.amount} with ${w.handName}`);
+      this.addLog(`${this.find(w.playerId)!.name} wins ${w.amount} with ${w.handName}`, 'win', w.playerId);
     }
     this.finishHand();
   }
@@ -459,8 +466,8 @@ export class PokerEngine {
     return Array.from({ length: n }, (_, k) => this.players[(this.dealerIndex + 1 + k) % n]);
   }
 
-  addLog(text: string): void {
-    this.log.push({ id: ++this.logId, text });
+  addLog(text: string, kind: EventKind = 'info', playerId?: string): void {
+    this.log.push({ id: ++this.logId, text, kind, playerId });
     if (this.log.length > 200) this.log.shift();
   }
 }
