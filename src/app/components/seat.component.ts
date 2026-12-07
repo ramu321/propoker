@@ -3,11 +3,12 @@ import { Card } from '../poker/models';
 import { PublicPlayer } from '../poker/protocol';
 import { CardComponent } from './card.component';
 import { VideoTileComponent } from './video-tile.component';
+import { IconComponent } from './icon.component';
 
 @Component({
   selector: 'app-seat',
   standalone: true,
-  imports: [CardComponent, VideoTileComponent],
+  imports: [CardComponent, VideoTileComponent, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="seat" [class.turn]="isTurn()" [class.folded]="player().folded && handActive()"
@@ -22,8 +23,8 @@ import { VideoTileComponent } from './video-tile.component';
           <div class="avatar">{{ player().avatar }}</div>
         }
         <div class="status">
-          @if (!player().connected) { <span title="Disconnected">📡</span> }
-          @else if (!player().mic) { <span title="Muted">🔇</span> }
+          @if (!player().connected) { <span class="st warn" title="Disconnected"><app-icon name="wifi" [off]="true" /></span> }
+          @else if (!player().mic) { <span class="st" title="Muted"><app-icon name="mic" [off]="true" /></span> }
         </div>
         <div class="cards">
           @for (c of player().holeCards; track $index) {
@@ -68,7 +69,9 @@ import { VideoTileComponent } from './video-tile.component';
     .winner .tile { border-color: #4ade80; box-shadow: 0 0 22px rgba(74,222,128,.9); }
     .photo { width: 100%; height: 100%; object-fit: cover; border-radius: calc(var(--sw) * .11); }
     .avatar { font-size: calc(var(--sw) * .38); }
-    .status { position: absolute; top: 4px; left: 6px; font-size: 13px; }
+    .status { position: absolute; top: 4px; left: 4px; z-index: 2; }
+    .st { --icon-bg: #dc2626; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #dc2626; color: #fff; font-size: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+    .st.warn { --icon-bg: #b45309; background: #b45309; }
     .cards { position: absolute; bottom: -12%; right: calc(var(--card-w-small, 42px) * -1.1); display: flex; gap: 2px; }
     .cards-left .cards { right: auto; left: calc(var(--card-w-small, 42px) * -1.1); }
     .me .cards { --card-w: var(--card-w-me, 64px); right: calc(var(--card-w-me, 64px) * -1.6); bottom: -6%; }

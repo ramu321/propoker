@@ -9,6 +9,7 @@ import { ActionBarComponent } from './action-bar.component';
 import { CardComponent } from './card.component';
 import { RemoteAudioComponent } from './remote-audio.component';
 import { SeatComponent } from './seat.component';
+import { IconComponent } from './icon.component';
 import { ProfileComponent } from './profile.component';
 import { SessionHistoryComponent } from './session-history.component';
 import { describeHand } from '../poker/hand-evaluator';
@@ -20,7 +21,7 @@ export const APP_NAME = 'Poker Pros';
 @Component({
   selector: 'app-table',
   standalone: true,
-  imports: [SeatComponent, CardComponent, ActionBarComponent, RemoteAudioComponent, FormsModule, ProfileComponent, SessionHistoryComponent],
+  imports: [SeatComponent, CardComponent, ActionBarComponent, RemoteAudioComponent, FormsModule, ProfileComponent, SessionHistoryComponent, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-remote-audio />
@@ -30,22 +31,28 @@ export const APP_NAME = 'Poker Pros';
           <header>
             <div class="title hide-sm">♠ {{ appName }}</div>
             <button class="code" (click)="copyInvite()" title="Copy invite link">
-              <b>{{ s.roomId }}</b> {{ copied() ? '✓' : '🔗' }}<span class="hide-sm"> {{ copied() ? 'Copied!' : 'Invite' }}</span>
+              <b>{{ s.roomId }}</b>
+              <app-icon [name]="copied() ? 'check' : 'link'" />
+              <span class="hide-sm">{{ copied() ? 'Copied!' : 'Invite' }}</span>
             </button>
             <div class="meta hide-sm">
               @if (s.phase === 'playing') { Hand #{{ s.handNumber }} · } Blinds \${{ s.settings.smallBlind }}/\${{ s.settings.bigBlind }}
             </div>
             <div class="spacer"></div>
             @if (s.phase === 'playing') {
-              <button class="round hide-sm" [class.warn]="s.paused" (click)="game.pause(!s.paused)" [title]="s.paused ? 'Resume game' : 'Pause game'">
-                {{ s.paused ? '▶️' : '⏸' }}
+              <button class="ib hide-sm" [class.warn]="s.paused" (click)="game.pause(!s.paused)" [title]="s.paused ? 'Resume game' : 'Pause game'">
+                <app-icon [name]="s.paused ? 'play' : 'pause'" />
               </button>
             }
-            <button class="round hide-sm" (click)="historyOpen.set(true)" title="Table history (every hand saved)">📜</button>
-            <button class="pill admin" (click)="openAdmin()" title="Table controls">⚙<span class="hide-sm"> Admin</span></button>
+            <button class="ib hide-sm" (click)="historyOpen.set(true)" title="Table history (every hand saved)">
+              <app-icon name="history" />
+            </button>
+            <button class="ib" (click)="openAdmin()" title="Table controls">
+              <app-icon name="settings" />
+            </button>
             <div class="sound-wrap">
-              <button class="round" [class.off]="!sound.effects() && !sound.voice()" (click)="soundMenu.set(!soundMenu())" title="Sound & display">
-                {{ sound.effects() || sound.voice() ? '🔊' : '🔈' }}
+              <button class="ib" [class.off]="!sound.effects() && !sound.voice()" (click)="soundMenu.set(!soundMenu())" title="Sound & display">
+                <app-icon name="speaker" [off]="!sound.effects() && !sound.voice()" />
               </button>
               @if (soundMenu()) {
                 <div class="menu" (click)="$event.stopPropagation()">
@@ -56,19 +63,22 @@ export const APP_NAME = 'Poker Pros';
                 </div>
               }
             </div>
-            <button class="round" [class.off]="!media.micOn()" (click)="media.toggleMic()" [title]="media.micOn() ? 'Mute' : 'Unmute'">
-              {{ media.micOn() ? '🎙️' : '🔇' }}
+            <button class="ib" [class.off]="!media.micOn()" (click)="media.toggleMic()" [title]="media.micOn() ? 'Mute' : 'Unmute'">
+              <app-icon name="mic" [off]="!media.micOn()" />
             </button>
-            <button class="round" [class.off]="!media.camOn()" (click)="media.toggleCam()" [title]="media.camOn() ? 'Camera off' : 'Camera on'">
-              {{ media.camOn() ? '📹' : '🚫' }}
+            <button class="ib" [class.off]="!media.camOn()" (click)="media.toggleCam()" [title]="media.camOn() ? 'Camera off' : 'Camera on'">
+              <app-icon name="video" [off]="!media.camOn()" />
             </button>
-            <button class="round chat-btn" [class.active]="panelOpen()" (click)="togglePanel()" [title]="panelOpen() ? 'Hide chat' : 'Show chat'">
-              💬 @if (unread() > 0 && !panelOpen()) { <span class="dot">{{ unread() > 9 ? '9+' : unread() }}</span> }
+            <button class="ib" [class.active]="panelOpen()" (click)="togglePanel()" [title]="panelOpen() ? 'Hide chat' : 'Show chat'">
+              <app-icon name="chat" />
+              @if (unread() > 0 && !panelOpen()) { <span class="dot">{{ unread() > 9 ? '9+' : unread() }}</span> }
             </button>
             <button class="me-btn" (click)="profileTab.set('profile')" title="Profile & hand history">
               @if (profiles.profile().photo) { <img [src]="profiles.profile().photo" alt="" /> } @else { {{ game.me()?.avatar ?? '🙂' }} }
             </button>
-            <button class="ghost" (click)="game.leave()" title="Leave table">⏏<span class="hide-sm"> Leave</span></button>
+            <button class="ib leave" (click)="game.leave()" title="Leave table">
+              <app-icon name="leave" />
+            </button>
           </header>
           @if (!game.connected()) { <div class="toast warn">Reconnecting…</div> }
           @if (game.error() || media.error(); as msg) { <div class="toast">{{ msg }}</div> }
@@ -238,8 +248,23 @@ export const APP_NAME = 'Poker Pros';
     .round, .pill { height: 38px; min-width: 38px; border-radius: 19px; border: 1px solid #3c3360; background: #2c2547; color: #fff; font-size: 17px; cursor: pointer; position: relative; padding: 0 9px; }
     .round.off { background: #7f1d1d; border-color: #b91c1c; }
     .round.warn { background: #92400e; border-color: #f59e0b; }
+    /* Circular icon buttons: white ring + solid glyph; red when switched off. */
+    .ib {
+      --icon-bg: #1a1530;
+      position: relative; flex-shrink: 0; width: 40px; height: 40px; border-radius: 50%;
+      display: inline-grid; place-items: center; padding: 0; cursor: pointer; font-size: 19px;
+      color: #fff; background: var(--icon-bg); border: 2px solid rgba(255,255,255,.85);
+      transition: background .15s, border-color .15s, transform .1s;
+    }
+    .ib:hover { --icon-bg: #2c2547; }
+    .ib:active { transform: scale(.94); }
+    .ib.off { --icon-bg: #dc2626; border-color: #dc2626; }
+    .ib.active { --icon-bg: #3b2a6b; border-color: #a78bfa; }
+    .ib.warn { --icon-bg: #b45309; border-color: #f59e0b; }
+    .ib.leave:hover { --icon-bg: #7f1d1d; border-color: #f87171; }
+    .code { display: inline-flex; align-items: center; gap: 6px; }
     .sound-wrap { position: relative; }
-    .menu { position: absolute; right: 0; top: 44px; z-index: 30; background: #161127; border: 1px solid #3c3360; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 180px; box-shadow: 0 10px 30px rgba(0,0,0,.6); font-size: 14px; }
+    .menu { position: absolute; right: -60px; top: 46px; z-index: 30; background: #161127; border: 1px solid #3c3360; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 180px; box-shadow: 0 10px 30px rgba(0,0,0,.6); font-size: 14px; }
     .menu label { display: flex; gap: 8px; align-items: center; color: #e8e4ff; white-space: nowrap; cursor: pointer; }
     .menu .test { background: #2c2547; border: 1px solid #3c3360; color: #fff; border-radius: 8px; padding: 6px; cursor: pointer; }
     .me-btn { width: 38px; height: 38px; border-radius: 50%; border: 2px solid #7c4dff; background: #2c2547; overflow: hidden; padding: 0; font-size: 20px; cursor: pointer; flex-shrink: 0; }
@@ -341,6 +366,7 @@ export const APP_NAME = 'Poker Pros';
       header { gap: 4px; }
       .code { padding: 6px 7px; font-size: 12px; }
       .round, .pill { height: 34px; min-width: 34px; font-size: 15px; padding: 0 6px; }
+      .ib { width: 34px; height: 34px; font-size: 16px; }
       .ghost { padding: 7px 9px; }
       .felt { inset: 14% 13%; }
       .me-btn { width: 34px; height: 34px; }
