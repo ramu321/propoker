@@ -58,7 +58,7 @@ import { AVATARS, ProfileComponent } from './profile.component';
                 <input [(ngModel)]="roomName" maxlength="24" placeholder="AllInAmigos" autocapitalize="off" autocomplete="off" />
               </label>
               <label class="pin-col">PIN
-                <input [(ngModel)]="newPin" inputmode="numeric" maxlength="8" placeholder="4–8 digits" type="password" autocomplete="new-password" />
+                <input [(ngModel)]="newPin" class="pin" inputmode="numeric" maxlength="8" placeholder="4–8 digits" type="password" autocomplete="new-password" />
               </label>
             </div>
             <div class="hint">{{ roomName.trim() ? 'Link: ' + origin + '/' + roomName.trim() : 'Letters, numbers, - and _ (3–24)' }} · share the PIN only with friends</div>
@@ -91,6 +91,7 @@ import { AVATARS, ProfileComponent } from './profile.component';
         <button class="go" [disabled]="!canGo()" (click)="go()">
           {{ busy() ? 'Connecting…' : mode() === 'join' ? 'Join table' : 'Create table' }}
         </button>
+        @if (!busy() && whyDisabled(); as why) { <div class="muted">{{ why }}</div> }
         @if (game.error()) { <div class="err">{{ game.error() }}</div> }
         @if (!game.connected()) { <div class="muted">Connecting to server…</div> }
       </div>
@@ -110,15 +111,16 @@ import { AVATARS, ProfileComponent } from './profile.component';
     .tabs { display: flex; background: #0e0b1a; border-radius: 10px; padding: 4px; }
     .tabs button { flex: 1; border: 0; background: none; color: #a99fd0; padding: 9px; border-radius: 8px; font-weight: 700; cursor: pointer; }
     .tabs button.active { background: #3c3360; color: #fff; }
-    label { display: flex; flex-direction: column; gap: 6px; color: #cfc6f5; font-size: 13px; flex: 1; }
+    label { display: flex; flex-direction: column; gap: 6px; color: #cfc6f5; font-size: 13px; flex: 1; min-width: 0; }
     .row { display: flex; gap: 12px; }
     .checks { gap: 20px; }
     label.check { flex-direction: row; align-items: center; flex: 0; white-space: nowrap; font-size: 14px; }
-    input:not([type=checkbox]), select { padding: 10px; border-radius: 8px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; font-size: 16px; }
+    input:not([type=checkbox]), select { width: 100%; min-width: 0; padding: 10px; border-radius: 8px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; font-size: 16px; }
     .code { letter-spacing: 2px; font-weight: 800; text-align: center; }
     .pin { letter-spacing: 6px; text-align: center; font-weight: 800; }
+    .pin::placeholder { letter-spacing: normal; font-weight: 400; }
     .perm { font-size: 14px; }
-    .pin-col { flex: 0 0 120px; }
+    .pin-col { flex: 0 0 34%; }
     .me { display: flex; gap: 14px; align-items: flex-end; }
     .me-photo { position: relative; width: 64px; height: 64px; border-radius: 50%; border: 3px solid #7c4dff; background: #2c2547; overflow: hidden; display: grid; place-items: center; font-size: 32px; cursor: pointer; flex-shrink: 0; padding: 0; }
     .me-photo img { width: 100%; height: 100%; object-fit: cover; }
@@ -152,7 +154,7 @@ export class LobbyComponent {
   avatar = this.profiles.profile().avatar || AVATARS[0];
   code = '';
   blindLevel = 0; // $1 / $2
-  buyIn = 200;
+  buyIn = 1000;
   turnSeconds = 30;
   useCam = true;
   useMic = true;
@@ -180,6 +182,16 @@ export class LobbyComponent {
 
   showPin(): boolean {
     return this.fromPath || this.game.needsPin() || this.code.trim().length > 6;
+  }
+
+  /** Short reason shown under the button while it's disabled. */
+  whyDisabled(): string | null {
+    if (this.canGo()) return null;
+    if (!this.name.trim()) return 'Enter your name';
+    if (this.mode() === 'join') return 'Enter a room code or name';
+    if (this.permanent && !/^[A-Za-z0-9][A-Za-z0-9_-]{2,23}$/.test(this.roomName.trim())) return 'Room name: 3–24 letters, numbers, - or _';
+    if (this.permanent) return 'PIN: 4–8 digits';
+    return null;
   }
 
   canGo(): boolean {

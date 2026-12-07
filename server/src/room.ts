@@ -580,8 +580,8 @@ export function validateSettings(s: Partial<RoomSettings> | undefined): RoomSett
   return {
     bigBlind: bb,
     smallBlind: sb,
-    // Buy-in is any amount from 10 big blinds up to 1,000,000.
-    startingChips: clamp(Math.floor(Number(s?.startingChips) || bb * 100), bb * 10, 1_000_000),
+    // Buy-in is any amount from 10 big blinds up to 1,000,000 (default $1,000).
+    startingChips: clamp(Math.floor(Number(s?.startingChips) || 1000), bb * 10, 1_000_000),
     turnSeconds: clamp(Math.floor(Number(s?.turnSeconds) || 30), 10, 120),
   };
 }

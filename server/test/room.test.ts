@@ -109,7 +109,7 @@ async function main() {
 
   // ---- defaults & typed buy-in
   {
-    assert.deepEqual(validateSettings({}), { bigBlind: 2, smallBlind: 1, startingChips: 200, turnSeconds: 30 });
+    assert.deepEqual(validateSettings({}), { bigBlind: 2, smallBlind: 1, startingChips: 1000, turnSeconds: 30 });
     assert.equal(validateSettings({ bigBlind: 2, startingChips: 750 }).startingChips, 750);
     assert.equal(validateSettings({ bigBlind: 2, startingChips: 5 }).startingChips, 20, 'min 10 BB');
     console.log('✓ $1/$2 defaults, custom buy-in');
