@@ -57,9 +57,9 @@ import { IconComponent } from './icon.component';
           }
         </div>
       </div>
-    } @else if (showState(); as show) {
+    } @else if (showState()) {
       <div class="bar waiting show-bar">
-        @if (show === 'can') {
+        @if (showState() === 'can') {
           <span>Hand over.</span>
           <button class="show-btn" (click)="game.showCards()"><app-icon name="eye" /> Show my cards</button>
         } @else {
