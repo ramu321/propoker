@@ -316,7 +316,7 @@ export const APP_NAME = 'Poker Pros';
     .chat-input button { background: #7c4dff; border: 0; color: #fff; border-radius: 8px; padding: 0 14px; font-weight: 700; cursor: pointer; }
 
     .modal-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(5,3,12,.7); display: grid; place-items: center; padding: 16px; }
-    .modal { width: min(420px, 100%); background: #161127; border: 1px solid #3c3360; border-radius: 16px; padding: 20px; box-shadow: 0 30px 60px rgba(0,0,0,.6); color: #e8e4ff; }
+    .modal { width: min(420px, 100%); max-height: calc(100dvh - 32px); overflow-y: auto; background: #161127; border: 1px solid #3c3360; border-radius: 16px; padding: 20px; box-shadow: 0 30px 60px rgba(0,0,0,.6); color: #e8e4ff; }
     .modal h2 { margin: 0 0 6px; font-size: 18px; }
     .modal h3 { margin: 16px 0 2px; font-size: 15px; }
     .pause-btn.alt { background: #2c2547; border-color: #3c3360; }
@@ -324,8 +324,8 @@ export const APP_NAME = 'Poker Pros';
     .pause-btn { width: 100%; margin-top: 8px; padding: 12px; border-radius: 10px; border: 1px solid #f59e0b; background: #78350f; color: #fff; font-weight: 800; font-size: 15px; cursor: pointer; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
     .grid .wide { grid-column: span 2; }
-    .grid label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: #cfc6f5; }
-    .grid input { padding: 10px; border-radius: 8px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; font-size: 16px; }
+    .grid label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: #cfc6f5; min-width: 0; }
+    .grid input { width: 100%; min-width: 0; padding: 10px; border-radius: 8px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; font-size: 16px; }
     .warn-text { color: #fbbf24; font-size: 13px; }
     .actions { display: flex; justify-content: flex-end; gap: 8px; }
     .danger { background: #b91c1c; color: #fff; border: 0; border-radius: 8px; padding: 10px 16px; font-weight: 800; cursor: pointer; }
