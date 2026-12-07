@@ -114,7 +114,7 @@ import { AVATARS, ProfileComponent } from './profile.component';
     label { display: flex; flex-direction: column; gap: 6px; color: #cfc6f5; font-size: 13px; flex: 1; min-width: 0; }
     .row { display: flex; gap: 12px; }
     .checks { gap: 20px; }
-    label.check { flex-direction: row; align-items: center; flex: 0; white-space: nowrap; font-size: 14px; }
+    label.check { flex-direction: row; align-items: center; flex: 0 0 auto; white-space: nowrap; font-size: 14px; gap: 8px; }
     input:not([type=checkbox]), select { width: 100%; min-width: 0; padding: 10px; border-radius: 8px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; font-size: 16px; }
     .code { letter-spacing: 2px; font-weight: 800; text-align: center; }
     .pin { letter-spacing: 6px; text-align: center; font-weight: 800; }
