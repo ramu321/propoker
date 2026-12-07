@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
 export type IconName =
   | 'video' | 'mic' | 'speaker' | 'chat' | 'pause' | 'play' | 'history' | 'settings'
-  | 'leave' | 'link' | 'check' | 'wifi';
+  | 'leave' | 'link' | 'check' | 'wifi' | 'eye';
 
 /**
  * Simple solid icons drawn as inline SVG (24×24 grid), coloured with `currentColor`.
@@ -54,6 +54,10 @@ export type IconName =
         }
         @case ('check') {
           <path class="line" d="M5 12.5l4.5 4.5L19 7.5" />
+        }
+        @case ('eye') {
+          <path fill-rule="evenodd" d="M12 5c5 0 8.8 3.6 10 7-1.2 3.4-5 7-10 7S3.2 15.4 2 12c1.2-3.4 5-7 10-7zm0 3.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6z" />
+          <circle cx="12" cy="12" r="1.8" />
         }
         @case ('wifi') {
           <path class="line" d="M2.5 9a14 14 0 0 1 19 0M5.8 12.6a9 9 0 0 1 12.4 0M9.2 16.1a4 4 0 0 1 5.6 0" />

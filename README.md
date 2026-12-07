@@ -42,6 +42,7 @@ To play from phones/laptops on the **same Wi-Fi**, see "Camera/mic need HTTPS" b
 - Profiles: username, emoji, and a profile photo (upload or take one). Photos are resized to 128 px and shared with the table
 - Personal hand history and stats (hands played, win rate, net chips, biggest win, best hand). Saved in your browser
 - Real card and chip sounds (Casino Audio by Kenney.nl, CC0) for deal, call, bet, raise, re-raise, all-in, fold, flop, turn, river and wins, plus optional spoken callouts. See `public/sounds/`
+- Show my cards: after a hand ends (before the next deal), players who folded, or who won without a showdown, can reveal their hole cards to the table. Shown cards are saved in the hand history
 - Pause/resume: the turn clock freezes and no new hand is dealt until someone resumes
 - Board labelled Flop / Turn / River, with the current street highlighted
 - Hand helper (on by default, per player): shows your current best hand, e.g. "Two Pair · Kings and 7s". Toggle it in the 🔊 menu

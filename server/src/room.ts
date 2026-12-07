@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Card, PlayerAction } from '../../src/app/poker/models';
 import { describeHand } from '../../src/app/poker/hand-evaluator';
+import { cardToString } from '../../src/app/poker/deck';
 import { PokerEngine } from '../../src/app/poker/poker-engine';
 import {
   ChatMessage, HistoryResponse, MediaState, ProfileUpdate, PublicPlayer, RoomSettings, StoredHand, TableView,
@@ -88,6 +89,13 @@ export class Room {
   private sessionSaved = false;
   private handStart: HandStart | null = null;
   private lastSavedHand = 0;
+  /**
+   * The finished hand waits here until the next deal, so cards a player chooses to show
+   * after the hand ("Show my cards") are included when it's written to storage.
+   */
+  private pendingHand: StoredHand | null = null;
+  /** Players who chose to show their cards after the current hand ended. */
+  private shown = new Set<string>();
   /** Database writes run in order, never blocking the game. */
   private persist: Promise<void> = Promise.resolve();
 
@@ -261,6 +269,8 @@ export class Room {
     this.paused = false;
     this.pausedBy = null;
     this.phase = 'lobby';
+    this.commitPendingHand();
+    this.shown.clear();
     this.handStart = null;
     this.startNewSession();
     if (this.named) this.queue(() => this.store!.updateRoomSettings(this.key, this.settings));
@@ -369,6 +379,7 @@ export class Room {
   }
 
   dispose(): void {
+    this.commitPendingHand();
     if (this.sessionSaved) {
       const id = this.sessionId;
       this.queue(() => this.store!.endSession(id, Date.now()));
@@ -381,6 +392,8 @@ export class Room {
   // ------------------------------------------------------- saved hand history
 
   private dealHand(): void {
+    this.commitPendingHand();
+    this.shown.clear();
     this.engine.startHand();
     const e = this.engine;
     const firstLogId = [...e.log].reverse().find(l => l.kind === 'deal')?.id ?? 0;
@@ -440,7 +453,43 @@ export class Room {
       const session = { id: this.sessionId, roomKey: this.key, roomName: this.id, startedAt: start.startedAt };
       this.queue(() => this.store!.createSession(session));
     }
+    this.pendingHand = hand;
+  }
+
+  /** Write the finished hand (including any cards shown afterwards) to storage. */
+  private commitPendingHand(): void {
+    const hand = this.pendingHand;
+    if (!hand) return;
+    this.pendingHand = null;
     this.queue(() => this.store!.saveHand(hand));
+  }
+
+  /**
+   * After a hand ends (before the next deal), a player may reveal their hole cards to the
+   * table — e.g. after folding, or to show a bluff when everyone else folded.
+   */
+  showCards(memberId: string): string | null {
+    const e = this.engine;
+    const p = e.find(memberId);
+    if (!p || !this.members.has(memberId)) return 'Not at this table';
+    if (e.street !== 'showdown' || this.phase !== 'playing') return 'You can show your cards once the hand is over';
+    if (p.holeCards.length !== 2) return 'You were not dealt into this hand';
+    const alreadyVisible = e.board.length === 5 && !p.folded;
+    if (alreadyVisible || this.shown.has(memberId)) return null;
+
+    this.shown.add(memberId);
+    const desc = describeHand([...p.holeCards, ...e.board]);
+    const cardText = p.holeCards.map(cardToString).join(' ');
+    e.addLog(`${p.name} shows ${cardText}${desc ? ` (${desc.name})` : ''}`, 'show', p.id);
+
+    const row = this.pendingHand?.players.find(x => x.id === memberId);
+    if (row) {
+      row.showed = true;
+      row.handName = desc ? `${desc.name}, ${desc.detail}` : row.handName;
+    }
+    this.lastActivity = Date.now();
+    this.broadcast();
+    return null;
   }
 
   private startNewSession(): void {
@@ -464,7 +513,7 @@ export class Room {
 
   /**
    * Saved hands for this room. Other players' hole cards are hidden unless they were shown
-   * at showdown — the same information everyone saw at the table.
+   * (at showdown or with "Show my cards") — the same information everyone saw at the table.
    */
   async history(viewerId: string, sessionId?: string): Promise<HistoryResponse> {
     if (!this.store) return { sessions: [], sessionId: null, hands: [], youId: viewerId };
@@ -472,6 +521,13 @@ export class Room {
     const sessions = await this.store.listSessions(this.key, 30);
     const wanted = sessionId && sessions.some(s => s.id === sessionId) ? sessionId : this.sessionId;
     const hands = sessions.some(s => s.id === wanted) ? await this.store.listHands(wanted, 300) : [];
+    // Include the hand that just finished (saved at the next deal).
+    const pending = this.pendingHand;
+    if (pending && pending.sessionId === wanted && !hands.some(h => h.id === pending.id)) {
+      hands.push(pending);
+      const s = sessions.find(x => x.id === wanted);
+      if (s) s.handCount++;
+    }
     return {
       sessions,
       sessionId: wanted,
@@ -502,7 +558,7 @@ export class Room {
     const reveal = e.street === 'showdown' && e.board.length === 5;
     const players: PublicPlayer[] = e.players.map(p => {
       const m = this.members.get(p.id);
-      const visible = p.id === viewerId || (reveal && !p.folded);
+      const visible = p.id === viewerId || (reveal && !p.folded) || this.shown.has(p.id);
       return {
         ...p,
         holeCards: p.holeCards.map(c => (visible ? c : null)),
@@ -520,6 +576,7 @@ export class Room {
       roomId: this.id,
       named: this.named,
       sessionId: this.sessionId,
+      shownIds: [...this.shown],
       youId: viewerId,
       hostId: this.hostId,
       phase: this.phase,

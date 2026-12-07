@@ -35,6 +35,8 @@ export interface TableView {
   named: boolean;
   /** Current play session (a new one starts when the table is reset). */
   sessionId: string;
+  /** Players who chose to show their cards after the hand ended. */
+  shownIds: string[];
   youId: string;
   hostId: string;
   phase: 'lobby' | 'playing';
@@ -178,6 +180,8 @@ export interface ClientEvents {
   'game:start': () => void;
   'game:act': (action: PlayerAction) => void;
   'game:rebuy': () => void;
+  /** After the hand is over: reveal your hole cards to the table. */
+  'game:show': () => void;
   /** Any player: abort the current hand, reset every stack (optionally new blinds/buy-in) and return to the lobby. */
   'admin:reset': (settings: Partial<RoomSettings>) => void;
   /** Anyone: pause (true) or resume (false). */

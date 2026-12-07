@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { GameService } from '../poker/game.service';
+import { IconComponent } from './icon.component';
 
 @Component({
   selector: 'app-action-bar',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (legal(); as l) {
@@ -56,6 +57,15 @@ import { GameService } from '../poker/game.service';
           }
         </div>
       </div>
+    } @else if (showState(); as show) {
+      <div class="bar waiting show-bar">
+        @if (show === 'can') {
+          <span>Hand over.</span>
+          <button class="show-btn" (click)="game.showCards()"><app-icon name="eye" /> Show my cards</button>
+        } @else {
+          <span class="shown"><app-icon name="check" /> Your cards are shown to the table</span>
+        }
+      </div>
     } @else if (game.state()?.paused) {
       <div class="bar waiting">⏸ Game paused — anyone can resume</div>
     } @else if (waiting()) {
@@ -96,6 +106,9 @@ import { GameService } from '../poker/game.service';
     }
     .money input::-webkit-outer-spin-button, .money input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
     .hint { font-size: 12px; color: #a99fd0; }
+    .show-bar { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 10px 16px; }
+    .show-btn { display: inline-flex; align-items: center; gap: 8px; background: #7c3aed; font-size: 15px; padding: 10px 18px; }
+    .shown { display: inline-flex; align-items: center; gap: 6px; color: #4ade80; font-weight: 700; }
     @media (max-width: 700px) {
       .bar { flex-direction: column; align-items: stretch; gap: 10px; padding: 10px; }
       .raise { min-width: 0; max-width: none; flex: none; }
@@ -129,6 +142,20 @@ export class ActionBarComponent {
   }
 
   bigBlind = computed(() => this.game.state()?.settings.bigBlind ?? 2);
+
+  /**
+   * Between hands: 'can' when you may reveal your cards (you folded, or won without a showdown),
+   * 'done' once you have, null otherwise.
+   */
+  showState = computed<'can' | 'done' | null>(() => {
+    const s = this.game.state();
+    const me = this.game.me();
+    if (!s || !me || s.phase !== 'playing' || s.street !== 'showdown' || s.paused) return null;
+    if (me.holeCards.length !== 2) return null;
+    if (s.shownIds.includes(me.id)) return 'done';
+    const alreadyVisible = s.board.length === 5 && !me.folded;
+    return alreadyVisible ? null : 'can';
+  });
 
   /** − / + buttons move by one big blind. */
   step(direction: 1 | -1): void {

@@ -168,6 +168,25 @@ async function main() {
     console.log('✓ event kinds (raise / re-raise)');
   }
 
+  // ---- show cards: only after the hand ends, and cleared at the next deal
+  {
+    const { room, views } = makeRoom();
+    const a = room.join('sA', 'A', '')!;
+    const b = room.join('sB', 'B', '')!;
+    room.start(a.id);
+    assert.match(room.showCards(a.id)!, /once the hand is over/);
+    room.act(room.engine.currentPlayer!.id, { type: 'fold' }); // heads-up: hand ends uncontested
+    const winner = room.engine.winners[0].playerId;
+    assert.equal(room.showCards(winner), null, 'winner can show a bluff');
+    const other = winner === a.id ? 'sB' : 'sA';
+    assert.ok(views.get(other)!.players.find(p => p.id === winner)!.holeCards.every(Boolean));
+    await sleep(20); // next hand deals
+    assert.equal(views.get(other)!.shownIds.length, 0, 'reset at next deal');
+    assert.ok(views.get(other)!.players.find(p => p.id === winner)!.holeCards.every(c => c === null), 'hidden again');
+    room.dispose();
+    console.log('✓ show cards after the hand (bluff), hidden again next hand');
+  }
+
   // ---- table full
   {
     const { room } = makeRoom();

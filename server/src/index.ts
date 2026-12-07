@@ -153,6 +153,10 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
   });
 
   socket.on('game:rebuy', () => room && memberId && room.rebuy(memberId));
+  socket.on('game:show', () => {
+    const err = room && memberId ? room.showCards(memberId) : 'Not in a room';
+    if (err) socket.emit('room:error', err);
+  });
   socket.on('admin:pause', paused => {
     const err = room && memberId ? room.pause(memberId, !!paused) : 'Not in a room';
     if (err) socket.emit('room:error', err);

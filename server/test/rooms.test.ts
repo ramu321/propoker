@@ -97,6 +97,7 @@ async function main() {
       const cur = room.engine.currentPlayer!.id;
       room.act(cur, cur === bob.id ? { type: 'fold' } : (room.engine.getLegalActions(cur)!.canCheck ? { type: 'check' } : { type: 'call' }));
     }
+    room.pause(alice.id, true); // hold the next deal so the test can look at this finished hand
     await room.flush();
     const last = (await room.history(alice.id)).hands.at(-1)!;
     const bobRow = last.players.find(p => p.id === bob.id)!;
@@ -104,6 +105,18 @@ async function main() {
     const bobView = (await room.history(bob.id)).hands.at(-1)!.players.find(p => p.id === bob.id)!;
     assert.ok(bobView.cards.every(Boolean), 'Bob sees his own cards');
     console.log('✓ history hides mucked cards from other players');
+
+    // "Show my cards" after folding: visible at the table and saved in history.
+    assert.equal(room.engine.street, 'showdown');
+    assert.equal(room.showCards(bob.id), null);
+    const tableView = a.views.get('sA')!;
+    assert.ok(tableView.players.find(p => p.id === bob.id)!.holeCards.every(Boolean), 'Alice sees Bob\'s shown cards');
+    assert.deepEqual(tableView.shownIds, [bob.id]);
+    assert.ok(room.engine.log.at(-1)!.text.startsWith('Bob shows'));
+    const shownRow = (await room.history(alice.id)).hands.at(-1)!.players.find(p => p.id === bob.id)!;
+    assert.ok(shownRow.showed && shownRow.cards.every(Boolean), 'shown cards recorded in history');
+    assert.ok(shownRow.handName, 'hand name recorded for shown cards');
+    console.log('✓ show cards after folding (table + history)');
 
     // ---- reset starts a new session; settings persist for the named room
     room.reset(alice.id, { smallBlind: 2, bigBlind: 5, startingChips: 500 });
