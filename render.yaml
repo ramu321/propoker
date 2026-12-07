@@ -4,6 +4,9 @@ services:
     name: propoker
     runtime: node
     plan: free
+    branch: main
+    # Redeploy automatically on every push to main.
+    autoDeployTrigger: commit
     # Install client + server deps (dev deps are needed for the Angular build), then build the client.
     buildCommand: npm install --include=dev && npm run build
     # The server hosts the built Angular app and Socket.IO on the same port.
