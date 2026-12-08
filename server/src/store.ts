@@ -400,8 +400,9 @@ export class PostgresStore implements Store {
       connectionString: this.url,
       max: 5,
       idleTimeoutMillis: 30_000,
-      // Neon and most hosted Postgres require TLS.
-      ssl: /localhost|127\.0\.0\.1/.test(this.url) ? undefined : { rejectUnauthorized: false },
+      // Hosted Postgres (Neon etc.) needs TLS — their URLs say sslmode=require. A database on the
+      // same server (Docker "db" container, localhost) doesn't. PGSSL=require|disable overrides.
+      ssl: wantsTls(this.url) ? { rejectUnauthorized: false } : undefined,
     });
     await this.pool.query(`
       create table if not exists poker_rooms (
@@ -654,6 +655,12 @@ export class PostgresStore implements Store {
     );
     return rows.map(r => (typeof r.data === 'string' ? JSON.parse(r.data) : r.data));
   }
+}
+
+export function wantsTls(url: string, env = process.env): boolean {
+  if (env.PGSSL === 'disable') return false;
+  if (env.PGSSL === 'require') return true;
+  return /sslmode=(require|verify-ca|verify-full|prefer)/i.test(url) || /neon\.tech|supabase|render\.com|amazonaws/i.test(url);
 }
 
 function tokenFromRow(r: any): TokenRecord {

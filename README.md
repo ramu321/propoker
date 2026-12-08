@@ -107,6 +107,13 @@ when someone resets the table). Open **📜 Table history** at the table to brow
 per-player totals, and expand any hand. Other players' hole cards are shown only if they were
 shown at showdown, the same as what everyone saw at the table.
 
+## Self-hosting (Oracle Cloud Always Free or any Ubuntu server)
+
+Everything needed is in the repo: `Dockerfile`, `docker-compose.yml` (app + PostgreSQL + daily backups
++ Caddy HTTPS + optional TURN relay), `deploy/oracle-setup.sh` (one-time server setup),
+`deploy/deploy.sh` (update), `deploy/restore-backup.sh`, and a GitHub Actions workflow that tests and
+deploys every push to `main`. Step-by-step guide: **[deploy/ORACLE.md](deploy/ORACLE.md)**.
+
 ## Database setup (free, about 3 minutes)
 
 Permanent rooms and saved hands need a database, because Render's free server forgets everything

@@ -1,0 +1,112 @@
+# Poker Pros on your own server (e.g. Oracle Cloud Always Free).
+#   app    — the game (Node + Socket.IO, serves the Angular app)
+#   db     — PostgreSQL: rooms, accounts, live tables, hand history
+#   backup — daily compressed database dump into ./backups (kept 14 days)
+#   caddy  — HTTPS with automatic Let's Encrypt certificates (needed for camera/mic)
+#   turn   — optional TURN relay so video works on strict networks:
+#            docker compose --profile turn up -d
+#
+# Settings come from .env (created by deploy/oracle-setup.sh; see deploy/env.example).
+
+services:
+  app:
+    build: .
+    image: propoker:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: "3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "3000"
+    logging: &logs
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: poker
+      POSTGRES_DB: poker
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U poker -d poker"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *logs
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./backups:/backups
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        while true; do
+          f=/backups/poker-$$(date +%Y%m%d-%H%M).sql.gz
+          pg_dump -h db -U poker poker | gzip > "$$f" && echo "backup: $$f"
+          find /backups -name 'poker-*.sql.gz' -mtime +14 -delete
+          sleep 86400
+        done
+    logging: *logs
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *logs
+
+  turn:
+    profiles: ["turn"]
+    image: coturn/coturn:4.6
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - -n
+      - --listening-port=3478
+      - --fingerprint
+      - --lt-cred-mech
+      - --user=${TURN_USERNAME:-poker}:${TURN_PASSWORD:-change-me}
+      - --realm=${DOMAIN}
+      - --external-ip=${PUBLIC_IP:-}
+      - --min-port=49160
+      - --max-port=49200
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+      - --no-multicast-peers
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+    logging: *logs
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

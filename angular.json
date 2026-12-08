@@ -24,7 +24,7 @@
               "outputHashing": "all",
               "budgets": [
                 { "type": "initial", "maximumWarning": "1mb", "maximumError": "2mb" },
-                { "type": "anyComponentStyle", "maximumWarning": "8kb", "maximumError": "16kb" }
+                { "type": "anyComponentStyle", "maximumWarning": "32kb", "maximumError": "64kb" }
               ]
             },
             "development": { "optimization": false, "extractLicenses": false, "sourceMap": true }

@@ -1,0 +1,6 @@
+# HTTPS for Poker Pros. Caddy gets and renews the Let's Encrypt certificate automatically;
+# WebSockets (game + video signaling) are proxied as-is.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+}

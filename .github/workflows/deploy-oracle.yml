@@ -1,0 +1,51 @@
+# Test every push; deploy main to your Oracle Cloud server over SSH.
+# One-time: add repository secrets (GitHub → Settings → Secrets and variables → Actions):
+#   ORACLE_HOST     server public IP or domain
+#   ORACLE_USER     ubuntu
+#   ORACLE_SSH_KEY  private key that can SSH into the server (see deploy/ORACLE.md)
+# Until ORACLE_HOST is set, the workflow only runs the tests.
+name: Test & deploy (Oracle)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-oracle
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+    steps:
+      - name: Skip (server not configured yet)
+        if: env.ORACLE_HOST == ''
+        run: echo "Add the ORACLE_HOST, ORACLE_USER and ORACLE_SSH_KEY secrets to enable automatic deploys."
+      - name: Deploy over SSH
+        if: env.ORACLE_HOST != ''
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.ORACLE_HOST }}
+          username: ${{ secrets.ORACLE_USER }}
+          key: ${{ secrets.ORACLE_SSH_KEY }}
+          command_timeout: 15m
+          script: /opt/propoker/deploy/deploy.sh
