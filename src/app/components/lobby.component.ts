@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { GameService } from '../poker/game.service';
 import { MediaService } from '../poker/media.service';
 import { ProfileService } from '../poker/profile.service';
+import { AccountService } from '../poker/account.service';
 import { AVATARS, ProfileComponent } from './profile.component';
 
 @Component({
@@ -17,11 +18,61 @@ import { AVATARS, ProfileComponent } from './profile.component';
         <h1>Poker Pros</h1>
         <p>Texas Hold'em with friends — with voice &amp; video.</p>
 
+        @if (accounts.account(); as a) {
+          <div class="acct">
+            <button class="me-photo small" (click)="profileTab.set('profile')" title="Edit profile">
+              @if (a.photo) { <img [src]="a.photo" alt="" /> } @else { <span>{{ a.avatar || '😎' }}</span> }
+            </button>
+            <div class="acct-info">
+              <div class="acct-name">Welcome back, {{ a.displayName }}</div>
+              <div class="acct-sub">&#64;{{ a.username }} ·
+                <button class="link" (click)="profileTab.set('profile')">Profile</button> ·
+                <button class="link" (click)="profileTab.set('history')">My hands</button> ·
+                <button class="link" (click)="logout()">Log out</button>
+              </div>
+            </div>
+          </div>
+          @if (returning(); as r) { <div class="returning">↩ Taking you back to <b>{{ r }}</b>…</div> }
+        } @else if (accounts.restoring()) {
+          <div class="returning">Signing you in…</div>
+        } @else {
+          <div class="tabs">
+            <button [class.active]="authMode() === 'login'" (click)="authMode.set('login')">Log in</button>
+            <button [class.active]="authMode() === 'signup'" (click)="authMode.set('signup')">Sign up</button>
+            <button [class.active]="authMode() === 'guest'" (click)="authMode.set('guest')">Guest</button>
+          </div>
+          @if (authMode() !== 'guest') {
+            <form class="auth" (ngSubmit)="authMode() === 'login' ? doLogin() : doSignup()">
+              <label>Username
+                <input [(ngModel)]="username" name="username" maxlength="20" autocapitalize="off" autocomplete="username" placeholder="e.g. ram" />
+              </label>
+              @if (authMode() === 'signup') {
+                <label>Name shown at the table
+                  <input [(ngModel)]="name" name="displayName" maxlength="16" placeholder="e.g. Ramana" />
+                </label>
+              }
+              <label>Password
+                <input [(ngModel)]="password" name="password" type="password" maxlength="200"
+                       [attr.autocomplete]="authMode() === 'login' ? 'current-password' : 'new-password'" />
+              </label>
+              <button class="go" type="submit" [disabled]="authBusy() || !username.trim() || password.length < (authMode() === 'signup' ? 6 : 1)">
+                {{ authBusy() ? 'Please wait…' : authMode() === 'login' ? 'Log in' : 'Create account' }}
+              </button>
+              @if (authError()) { <div class="err">{{ authError() }}</div> }
+              <div class="muted">
+                {{ authMode() === 'login' ? 'Same seat and chips on any device, and back to your table when you return.' : 'Username: 3–20 letters/numbers. Password: 6+ characters.' }}
+              </div>
+            </form>
+          }
+        }
+
+        @if (accounts.account() || (authMode() === 'guest' && !accounts.restoring())) {
         <div class="tabs">
           <button [class.active]="mode() === 'join'" (click)="mode.set('join')">Join a table</button>
           <button [class.active]="mode() === 'create'" (click)="mode.set('create')">Create a table</button>
         </div>
 
+        @if (!accounts.account()) {
         <div class="me">
           <button class="me-photo" (click)="profileTab.set('profile')" title="Edit profile">
             @if (profiles.profile().photo) { <img [src]="profiles.profile().photo" alt="" /> } @else { <span>{{ avatar }}</span> }
@@ -40,6 +91,7 @@ import { AVATARS, ProfileComponent } from './profile.component';
             <button type="button" [class.sel]="avatar === a" (click)="avatar = a">{{ a }}</button>
           }
         </div>
+        }
 
         @if (mode() === 'join') {
           <label>Room code or name
@@ -111,6 +163,7 @@ import { AVATARS, ProfileComponent } from './profile.component';
         </button>
         @if (!busy() && whyDisabled(); as why) { <div class="muted">{{ why }}</div> }
         @if (game.error()) { <div class="err">{{ game.error() }}</div> }
+        }
         @if (!game.connected()) { <div class="muted">Connecting to server…</div> }
       </div>
     </div>
@@ -157,6 +210,13 @@ import { AVATARS, ProfileComponent } from './profile.component';
       background: linear-gradient(135deg, #7c4dff, #5a2fae); }
     .go:disabled { opacity: .55; cursor: default; }
     .hint { color: #a99fd0; font-size: 12px; margin-top: -6px; }
+    .acct { display: flex; gap: 12px; align-items: center; background: #0e0b1a; border: 1px solid #3c3360; border-radius: 12px; padding: 10px 12px; }
+    .me-photo.small { width: 48px; height: 48px; font-size: 24px; }
+    .acct-name { font-weight: 800; color: #fff; }
+    .acct-sub { font-size: 12px; color: #a99fd0; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+    .acct-sub .link { font-size: 12px; }
+    .returning { text-align: center; color: #c4b5fd; font-size: 14px; padding: 6px; }
+    .auth { display: flex; flex-direction: column; gap: 12px; }
     .err { color: #fca5a5; font-size: 13px; text-align: center; }
     .muted { color: #a99fd0; font-size: 12px; text-align: center; }
   `],
@@ -179,8 +239,65 @@ export class LobbyComponent {
   blindLevel = 0; // $1 / $2
   buyIn = 1000;
   turnSeconds = 30;
-  useCam = true;
-  useMic = true;
+  useCam = localStorage.getItem('poker:useCam') !== 'false';
+  useMic = localStorage.getItem('poker:useMic') !== 'false';
+
+  accounts = inject(AccountService);
+  authMode = signal<'login' | 'signup' | 'guest'>((localStorage.getItem('poker:authMode') as 'login' | 'signup' | 'guest') || 'login');
+  username = '';
+  password = '';
+  authBusy = signal(false);
+  authError = signal<string | null>(null);
+  /** Name of the table we're automatically returning to. */
+  returning = signal<string | null>(null);
+  private autoReturnTried = false;
+
+  async doLogin(): Promise<void> {
+    this.authBusy.set(true);
+    const err = await this.accounts.login(this.username.trim(), this.password);
+    this.authBusy.set(false);
+    this.authError.set(err);
+    if (!err) {
+      this.password = '';
+      void this.returnToTable();
+    }
+  }
+
+  async doSignup(): Promise<void> {
+    this.authBusy.set(true);
+    const err = await this.accounts.register(this.username.trim(), this.password, (this.name || this.username).trim());
+    this.authBusy.set(false);
+    this.authError.set(err);
+    if (!err) this.password = '';
+  }
+
+  logout(): void {
+    this.accounts.logout();
+    this.authMode.set('login');
+  }
+
+  /**
+   * After signing in (or opening the app while signed in): go straight back to the table in the
+   * link, or the table you were last at — same seat, same chips.
+   */
+  private async returnToTable(): Promise<void> {
+    const a = this.accounts.account();
+    if (!a || this.game.state() || this.busy()) return;
+    const target = this.code.trim() || a.lastRoom?.roomId;
+    if (!target) return;
+    this.returning.set(target);
+    this.busy.set(true);
+    if (this.useCam || this.useMic) await this.media.start(this.useCam, this.useMic);
+    const ok = await this.game.join(target, a.displayName, a.avatar);
+    this.busy.set(false);
+    this.returning.set(null);
+    if (!ok) {
+      this.media.stop();
+      // e.g. a permanent room you haven't joined before: ask for its PIN.
+      this.code = target;
+      this.mode.set('join');
+    }
+  }
 
   readonly origin = location.host;
   pin = '';
@@ -212,6 +329,18 @@ export class LobbyComponent {
   private fromPath = false;
 
   constructor() {
+    // Once the saved login has been checked, take signed-in players back to their table.
+    effect(() => {
+      const restoring = this.accounts.restoring();
+      const account = this.accounts.account();
+      if (!restoring && account && !this.autoReturnTried) {
+        this.autoReturnTried = true;
+        queueMicrotask(() => void this.returnToTable());
+      }
+    });
+    effect(() => {
+      try { localStorage.setItem('poker:authMode', this.authMode()); } catch { /* ignore */ }
+    });
     const fromQuery = new URLSearchParams(location.search).get('room');
     const fromPath = decodeURIComponent(location.pathname.replace(/^\/+|\/+$/g, ''));
     if (fromQuery) {
@@ -231,7 +360,7 @@ export class LobbyComponent {
   /** Short reason shown under the button while it's disabled. */
   whyDisabled(): string | null {
     if (this.canGo()) return null;
-    if (!this.name.trim()) return 'Enter your name';
+    if (!this.accounts.account() && !this.name.trim()) return 'Enter your name';
     if (this.mode() === 'join') return 'Enter a room code or name';
     if (this.permanent && !/^[A-Za-z0-9][A-Za-z0-9_-]{2,23}$/.test(this.roomName.trim())) return 'Room name: 3–24 letters, numbers, - or _';
     if (this.permanent) return 'PIN: 4–8 digits';
@@ -239,7 +368,7 @@ export class LobbyComponent {
   }
 
   canGo(): boolean {
-    if (this.busy() || !this.name.trim()) return false;
+    if (this.busy() || (!this.accounts.account() && !this.name.trim())) return false;
     if (this.mode() === 'join') return this.code.trim().length >= 3;
     if (this.permanent) return /^[A-Za-z0-9][A-Za-z0-9_-]{2,23}$/.test(this.roomName.trim()) && /^\d{4,8}$/.test(this.newPin);
     return true;
@@ -262,7 +391,11 @@ export class LobbyComponent {
 
   async go(): Promise<void> {
     this.busy.set(true);
-    this.profiles.save({ ...this.profiles.profile(), name: this.name.trim(), avatar: this.avatar });
+    try {
+      localStorage.setItem('poker:useCam', String(this.useCam));
+      localStorage.setItem('poker:useMic', String(this.useMic));
+    } catch { /* ignore */ }
+    if (!this.accounts.account()) this.profiles.save({ ...this.profiles.profile(), name: this.name.trim(), avatar: this.avatar });
     // Ask for camera/mic first so the stream is ready when calls start.
     if (this.useCam || this.useMic) await this.media.start(this.useCam, this.useMic);
 

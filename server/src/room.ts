@@ -46,11 +46,13 @@ interface HandStart {
   firstLogId: number;
   smallBlind: number;
   bigBlind: number;
-  players: { id: string; name: string; seat: number; startChips: number; cards: Card[] }[];
+  players: { id: string; userId?: string; name: string; seat: number; startChips: number; cards: Card[] }[];
 }
 
 interface Member {
   id: string;
+  /** Account id for signed-in players. */
+  userId?: string;
   token: string;
   name: string;
   avatar: string;
@@ -121,17 +123,33 @@ export class Room {
 
   // ------------------------------------------------------------ membership
 
-  /** Join or re-join. Returns null when the table is full. */
-  join(socketId: string, name: string, avatar: string, token?: string, photo?: string | null): Member | null {
+  /**
+   * Join or re-join. A returning player is recognised by their reconnect token or, when signed
+   * in, by their account — so the same person always gets the same seat, on any device.
+   * Returns null when the table is full.
+   */
+  join(
+    socketId: string, name: string, avatar: string, token?: string, photo?: string | null,
+    opts: { userId?: string; chips?: number | null } = {},
+  ): Member | null {
     this.lastActivity = Date.now();
-    const existing = token ? [...this.members.values()].find(m => m.token === token) : undefined;
+    const members = [...this.members.values()];
+    const existing = (opts.userId && members.find(m => m.userId === opts.userId))
+      || (token ? members.find(m => m.token === token) : undefined);
 
     if (existing) {
       clearTimeout(existing.dropTimer);
+      if (existing.socketId && existing.socketId !== socketId) {
+        // Same player opened the table somewhere else: move the seat to the new device.
+        this.transport.closed(existing.socketId, 'You joined this table from another device');
+        this.transport.peerLeft(this.key, existing.id);
+      }
       existing.socketId = socketId;
+      if (opts.userId) existing.userId = opts.userId;
       if (name) this.rename(existing, name);
+      if (avatar) existing.avatar = sanitizeAvatar(avatar);
       if (photo !== undefined) existing.photo = sanitizePhoto(photo);
-      this.addLog(`${existing.name} reconnected`);
+      this.addLog(`${existing.name} is back`);
       this.broadcastPhotos();
       this.broadcast();
       return existing;
@@ -140,6 +158,7 @@ export class Room {
 
     const member: Member = {
       id: randomUUID(),
+      userId: opts.userId,
       token: randomBytes(16).toString('hex'),
       name: sanitizeName(name),
       avatar: sanitizeAvatar(avatar),
@@ -149,12 +168,22 @@ export class Room {
     };
     this.members.set(member.id, member);
     if (!this.hostId) this.hostId = member.id;
-    this.engine.addPlayer({ id: member.id, name: member.name, avatar: member.avatar });
-    this.addLog(`${member.name} joined the table`);
+    const chips = typeof opts.chips === 'number' && opts.chips >= 0 ? opts.chips : undefined;
+    this.engine.addPlayer({ id: member.id, name: member.name, avatar: member.avatar }, chips);
+    this.addLog(chips !== undefined ? `${member.name} is back with ${chips} chips` : `${member.name} joined the table`);
+    this.saveStacks([member]);
     this.broadcastPhotos();
     this.broadcast();
     this.maybeStartNextHand();
     return member;
+  }
+
+  /** Remember signed-in players' chip counts so they get them back later (even after a restart). */
+  private saveStacks(only?: Member[]): void {
+    const rows = (only ?? [...this.members.values()])
+      .filter(m => m.userId)
+      .map(m => ({ userId: m.userId!, chips: this.engine.find(m.id)?.chips ?? 0 }));
+    if (rows.length) this.queue(() => this.store!.saveStacks(this.key, rows));
   }
 
   /** Socket dropped: keep the seat for a grace period so the player can reconnect. */
@@ -173,6 +202,7 @@ export class Room {
     const m = this.members.get(memberId);
     if (!m) return;
     clearTimeout(m.dropTimer);
+    this.saveStacks([m]); // chips already in the pot stay there
     this.members.delete(memberId);
     this.transport.peerLeft(this.key, memberId);
     this.engine.removePlayer(memberId);
@@ -296,6 +326,8 @@ export class Room {
       bigBlind: this.settings.bigBlind,
       startingChips: this.settings.startingChips,
     });
+    this.queue(() => this.store!.clearStacks(this.key));
+    this.saveStacks();
     this.addLog(`${m.name} reset the table`);
     this.lastActivity = Date.now();
     this.broadcast();
@@ -317,6 +349,8 @@ export class Room {
 
   rebuy(memberId: string): void {
     this.engine.rebuy(memberId);
+    const m = this.members.get(memberId);
+    if (m) this.saveStacks([m]);
     this.broadcast();
     this.maybeStartNextHand();
   }
@@ -435,7 +469,10 @@ export class Room {
       bigBlind: e.config.bigBlind,
       players: e.players
         .filter(p => p.holeCards.length === 2)
-        .map(p => ({ id: p.id, name: p.name, seat: p.seat, startChips: p.chips + p.totalCommitted, cards: [...p.holeCards] })),
+        .map(p => ({
+          id: p.id, userId: this.members.get(p.id)?.userId, name: p.name, seat: p.seat,
+          startChips: p.chips + p.totalCommitted, cards: [...p.holeCards],
+        })),
     };
   }
 
@@ -471,7 +508,7 @@ export class Room {
         const showed = reveal && !folded;
         const desc = showed ? describeHand([...sp.cards, ...e.board]) : null;
         return {
-          id: sp.id, name: sp.name, seat: sp.seat, startChips: sp.startChips, endChips,
+          id: sp.id, ...(sp.userId ? { userId: sp.userId } : {}), name: sp.name, seat: sp.seat, startChips: sp.startChips, endChips,
           net: endChips - sp.startChips, cards: sp.cards, folded, showed,
           handName: desc ? `${desc.name}, ${desc.detail}` : null,
         };
@@ -484,6 +521,7 @@ export class Room {
       this.queue(() => this.store!.createSession(session));
     }
     this.pendingHand = hand;
+    this.saveStacks();
   }
 
   /** Write the finished hand (including any cards shown afterwards) to storage. */
@@ -547,6 +585,9 @@ export class Room {
    */
   async history(viewerId: string, sessionId?: string): Promise<HistoryResponse> {
     if (!this.store) return { sessions: [], sessionId: null, hands: [], youId: viewerId };
+    const viewerUser = this.members.get(viewerId)?.userId;
+    const canSee = (p: { id: string; userId?: string; showed: boolean }) =>
+      p.showed || p.id === viewerId || (!!viewerUser && p.userId === viewerUser);
     await this.flush();
     const sessions = await this.store.listSessions(this.key, 30);
     const wanted = sessionId && sessions.some(s => s.id === sessionId) ? sessionId : this.sessionId;
@@ -564,7 +605,7 @@ export class Room {
       youId: viewerId,
       hands: hands.map(h => ({
         ...h,
-        players: h.players.map(p => ({ ...p, cards: p.id === viewerId || p.showed ? p.cards : p.cards.map(() => null) })),
+        players: h.players.map(p => ({ ...p, cards: canSee(p) ? p.cards : p.cards.map(() => null) })),
       })),
     };
   }

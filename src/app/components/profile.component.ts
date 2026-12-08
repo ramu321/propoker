@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { GameService } from '../poker/game.service';
-import { ProfileService } from '../poker/profile.service';
+import { HandRecord, ProfileService, computeStats, recordFromStoredHand } from '../poker/profile.service';
+import { AccountService } from '../poker/account.service';
 import { CardComponent } from './card.component';
 
 export const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', '🐙', '🤠', '👽', '🤖', '🦄'];
@@ -18,7 +19,7 @@ export const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', 
       <div class="modal" (click)="$event.stopPropagation()">
         <div class="tabs">
           <button [class.active]="tab() === 'profile'" (click)="tab.set('profile')">Profile</button>
-          <button [class.active]="tab() === 'history'" (click)="tab.set('history')">My hands ({{ profiles.history().length }})</button>
+          <button [class.active]="tab() === 'history'" (click)="openHistory()">My hands ({{ records().length }})</button>
           <button class="x" (click)="closed.emit()">✕</button>
         </div>
 
@@ -52,7 +53,11 @@ export const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', 
               <button class="btn ghost" (click)="closed.emit()">Cancel</button>
               <button class="btn primary" [disabled]="!name.trim()" (click)="save()">Save profile</button>
             </div>
-            <p class="note">Your profile and hand history are saved in this browser only.</p>
+            @if (accounts.account(); as a) {
+              <p class="note">Signed in as <b>&#64;{{ a.username }}</b> — your profile and hand history are saved to your account and follow you to any device.</p>
+            } @else {
+              <p class="note">Playing as a guest: your profile and hand history are saved in this browser only. Sign up on the start screen to keep them on every device.</p>
+            }
           </div>
         } @else {
           <div class="body">
@@ -64,7 +69,8 @@ export const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', 
               <div class="wide"><b>{{ stats().bestHand ?? '—' }}</b><span>Best hand</span></div>
             </div>
             <div class="list">
-              @for (h of profiles.history(); track h.id) {
+              @if (loadingHistory()) { <div class="empty">Loading your hands…</div> }
+              @for (h of records(); track h.id) {
                 <div class="hand">
                   <div class="cards">@for (c of h.cards; track $index) { <app-card [card]="c" /> }</div>
                   <div class="info">
@@ -81,7 +87,7 @@ export const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', 
                 <div class="empty">No hands yet — they'll show up here after you play.</div>
               }
             </div>
-            @if (profiles.history().length) {
+            @if (records().length && !accounts.account()) {
               <div class="actions"><button class="btn ghost" (click)="clear()">Clear history</button></div>
             }
           </div>
@@ -144,10 +150,26 @@ export class ProfileComponent {
   name = this.profiles.profile().name;
   avatar = this.profiles.profile().avatar;
   err = signal<string | null>(null);
-  stats = this.profiles.stats;
+  accounts = inject(AccountService);
+  /** Server-side hands for signed-in players (all devices and rooms). */
+  private remote = signal<HandRecord[] | null>(null);
+  loadingHistory = signal(false);
+  records = computed(() => (this.accounts.account() ? this.remote() ?? [] : this.profiles.history()));
+  stats = computed(() => computeStats(this.records()));
 
   ngOnInit(): void {
-    this.tab.set(this.initialTab());
+    if (this.initialTab() === 'history') this.openHistory();
+    else this.tab.set('profile');
+  }
+
+  async openHistory(): Promise<void> {
+    this.tab.set('history');
+    const a = this.accounts.account();
+    if (!a || this.remote()) return;
+    this.loadingHistory.set(true);
+    const res = await this.accounts.myHands();
+    this.loadingHistory.set(false);
+    if (res) this.remote.set(res.hands.map(h => recordFromStoredHand(h, a.id)).filter((x): x is HandRecord => !!x));
   }
 
   async pick(e: Event): Promise<void> {
@@ -161,10 +183,18 @@ export class ProfileComponent {
     }
   }
 
-  save(): void {
+  async save(): Promise<void> {
     const p = { name: this.name, avatar: this.avatar, photo: this.photo() };
     this.profiles.save(p);
-    this.game.updateProfile(p); // live update if you're at a table
+    if (this.accounts.account()) {
+      const err = await this.accounts.updateProfile(p); // saved to the account (and your seat, if at a table)
+      if (err) {
+        this.err.set(err);
+        return;
+      }
+    } else {
+      this.game.updateProfile(p); // guests: live update if you're at a table
+    }
     this.closed.emit();
   }
 

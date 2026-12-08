@@ -1,6 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { MediaService } from './media.service';
 import { ProfileService } from './profile.service';
+import { AccountService } from './account.service';
 import { SoundService } from './sound.service';
 import { PlayerAction } from './models';
 import { HistoryResponse, JoinResponse, ProfileUpdate, RoomSettings, TableView } from './protocol';
@@ -22,6 +23,7 @@ export class GameService {
   private media = inject(MediaService);
   private sound = inject(SoundService);
   private profiles = inject(ProfileService);
+  private account = inject(AccountService);
   private socket = this.sockets.socket;
   private roomId: string | null = null;
   private named = false;
@@ -55,8 +57,9 @@ export class GameService {
       this.flash(reason || 'This room was closed');
     });
     this.socket.on('room:error', msg => this.flash(msg));
-    // After a network blip, silently re-join with our token and re-establish calls.
-    this.socket.on('connect', () => {
+    // On every (re)connect: restore the login first, then silently re-join the table.
+    this.socket.on('connect', async () => {
+      await this.account.resume();
       if (this.roomId && this.state()) void this.join(this.roomId, '', '', true);
     });
   }

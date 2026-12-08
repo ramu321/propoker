@@ -52,6 +52,21 @@ To play from phones/laptops on the **same Wi-Fi**, see "Camera/mic need HTTPS" b
 - Rebuy when you're busted
 - Mobile layout: portrait table, chat in a bottom drawer
 
+## Accounts: same player on every device
+
+On the start screen choose **Log in**, **Sign up** or **Guest**.
+
+- Signed-in players play under their account: same seat on every device. Logging in on a second
+  device moves your seat there (the first device is told), so there are no duplicate players.
+- **Back where you left off:** after logging in (or reopening the app) you're taken straight back
+  to the table you were last at, with the same chips, even after the free server slept or redeployed.
+  Pressing *Leave* turns that off until you join another table.
+- Permanent rooms you've sat at before don't ask for the PIN again.
+- Your name, emoji, photo and hand history (all rooms, all devices) live on your account.
+- Passwords are stored as salted scrypt hashes; login tokens are stored hashed. Repeated wrong
+  passwords lock that device out for 2 minutes.
+- Guests still work (profile and history stay in that browser).
+
 ## Permanent rooms (e.g. `/AllInAmigos`)
 
 When creating a table, tick **Permanent room**, choose a name and a 4–8 digit PIN. The table then

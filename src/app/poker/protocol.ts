@@ -107,6 +107,8 @@ export interface SessionSummary {
 
 export interface StoredHandPlayer {
   id: string;
+  /** Account id, for signed-in players (links hands to a profile across devices and rooms). */
+  userId?: string;
   name: string;
   seat: number;
   startChips: number;
@@ -169,6 +171,19 @@ export interface ProfileUpdate {
   photo?: string | null;
 }
 
+/** A signed-in player's account, as sent to that player. */
+export interface Account {
+  id: string;
+  username: string;
+  displayName: string;
+  avatar: string;
+  photo: string | null;
+  /** Table to return to after logging in (if it still exists). */
+  lastRoom: { roomId: string; named: boolean } | null;
+}
+
+export type AuthResponse = { ok: true; account: Account; token: string } | { ok: false; error: string };
+
 export interface MediaState {
   mic: boolean;
   cam: boolean;
@@ -197,6 +212,18 @@ export interface ClientEvents {
   'room:delete': (ack: (res: { ok: boolean; error?: string }) => void) => void;
   /** Site owner (ADMIN_KEY): delete any permanent room, e.g. when its PIN was forgotten. */
   'owner:delete-room': (req: { name: string; adminKey: string }, ack: (res: { ok: boolean; error?: string }) => void) => void;
+  /** Accounts */
+  'auth:register': (
+    req: { username: string; password: string; displayName?: string; avatar?: string; photo?: string | null },
+    ack: (res: AuthResponse) => void,
+  ) => void;
+  'auth:login': (req: { username: string; password: string }, ack: (res: AuthResponse) => void) => void;
+  /** Stay logged in: send the saved token after (re)connecting. */
+  'auth:resume': (token: string, ack: (res: { ok: true; account: Account } | { ok: false; error: string }) => void) => void;
+  'auth:logout': () => void;
+  'auth:profile': (p: ProfileUpdate, ack: (res: { ok: true; account: Account } | { ok: false; error: string }) => void) => void;
+  /** Your hands across all rooms (signed-in players). */
+  'auth:my-hands': (ack: (res: { hands: StoredHand[]; youId: string } | { error: string }) => void) => void;
   /** Saved hands for a session of this room (default: the current session). */
   'history:get': (req: { sessionId?: string }, ack: (res: HistoryResponse | { error: string }) => void) => void;
   'chat:send': (text: string) => void;

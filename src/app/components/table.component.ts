@@ -83,6 +83,7 @@ export const APP_NAME = 'Poker Pros';
             </button>
           </header>
           @if (!game.connected()) { <div class="toast warn">Reconnecting…</div> }
+          @if (media.audioBlocked()) { <div class="toast tap">🔈 Tap anywhere to turn on sound</div> }
           @if (game.error() || media.error(); as msg) { <div class="toast">{{ msg }}</div> }
 
           <div class="table-wrap">
@@ -322,6 +323,7 @@ export const APP_NAME = 'Poker Pros';
     .ghost { background: transparent; border: 1px solid #3c3360; color: #cfc6f5; padding: 8px 12px; border-radius: 8px; cursor: pointer; }
     .toast { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 10; background: #312a52; color: #fff; padding: 8px 16px; border-radius: 10px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.5); }
     .toast.warn { background: #92400e; top: 96px; }
+    .toast.tap { background: #7c3aed; top: 136px; cursor: pointer; }
 
     /* The table fills every pixel left over by the header and action bar.
        All sizes below are relative to the table box (container query units), so

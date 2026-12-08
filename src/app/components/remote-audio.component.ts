@@ -8,14 +8,16 @@ import { MediaService } from '../poker/media.service';
   template: `<audio #a autoplay></audio>`,
 })
 export class AudioSinkComponent {
+  private media = inject(MediaService);
   stream = input.required<MediaStream>();
   private audio = viewChild.required<ElementRef<HTMLAudioElement>>('a');
 
   constructor() {
     effect(() => {
+      this.media.audioUnlock(); // retry after the user taps
       const el = this.audio().nativeElement;
-      el.srcObject = this.stream();
-      el.play().catch(() => {});
+      if (el.srcObject !== this.stream()) el.srcObject = this.stream();
+      el.play().catch(() => this.media.audioBlocked.set(true));
     });
   }
 }

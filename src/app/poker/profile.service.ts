@@ -10,6 +10,46 @@ export interface Profile {
   photo: string | null;
 }
 
+export interface HandStats {
+  played: number;
+  won: number;
+  winRate: number;
+  net: number;
+  biggestWin: number;
+  bestHand: string | null;
+}
+
+/** Totals for a list of hands (local history, or the account's history from the server). */
+export function computeStats(h: HandRecord[]): HandStats {
+  const won = h.filter(x => x.result === 'won' || x.result === 'split');
+  const order = Object.values(HAND_NAMES);
+  const rank = (name: string) => order.findIndex(n => name.startsWith(n) || (n === 'Straight Flush' && name.startsWith('Royal')));
+  const best = h
+    .filter(x => x.handName && x.result !== 'folded')
+    .reduce<string | null>((b, x) => (!b || rank(x.handName!) > rank(b) ? x.handName : b), null);
+  return {
+    played: h.length,
+    won: won.length,
+    winRate: h.length ? Math.round((won.length / h.length) * 100) : 0,
+    net: h.reduce((s, x) => s + x.net, 0),
+    biggestWin: won.reduce((m, x) => Math.max(m, x.net), 0),
+    bestHand: best,
+  };
+}
+
+/** Turn a server-saved hand into a personal history row for one account. */
+export function recordFromStoredHand(h: import('./protocol').StoredHand, userId: string): HandRecord | null {
+  const me = h.players.find(p => p.userId === userId);
+  if (!me) return null;
+  const myWin = h.winners.some(w => w.playerId === me.id);
+  return {
+    id: h.id, at: h.endedAt, roomId: h.roomName, hand: h.handNumber,
+    cards: me.cards.filter((c): c is Card => !!c), board: h.board, net: me.net,
+    result: myWin ? (h.winners.length > 1 ? 'split' : 'won') : me.folded ? 'folded' : 'lost',
+    handName: me.handName, pot: h.pots.reduce((s, p) => s + p.amount, 0), players: h.players.length,
+  };
+}
+
 export interface HandRecord {
   id: string;
   at: number;
@@ -54,22 +94,7 @@ export class ProfileService {
     try { localStorage.setItem('poker:handHelper', String(on)); } catch { /* ignore */ }
   }
 
-  readonly stats = computed(() => {
-    const h = this.history();
-    const won = h.filter(x => x.result === 'won' || x.result === 'split');
-    const order = Object.values(HAND_NAMES);
-    const best = h
-      .filter(x => x.handName && x.result !== 'folded')
-      .reduce<string | null>((b, x) => (!b || order.indexOf(x.handName!) > order.indexOf(b) ? x.handName : b), null);
-    return {
-      played: h.length,
-      won: won.length,
-      winRate: h.length ? Math.round((won.length / h.length) * 100) : 0,
-      net: h.reduce((s, x) => s + x.net, 0),
-      biggestWin: won.reduce((m, x) => Math.max(m, x.net), 0),
-      bestHand: best,
-    };
-  });
+  readonly stats = computed(() => computeStats(this.history()));
 
   private tracking: Tracking | null = null;
 

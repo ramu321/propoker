@@ -30,10 +30,22 @@ export class MediaService {
   readonly error = signal<string | null>(null);
   /** Remote streams keyed by player id. */
   readonly remoteStreams = signal<Record<string, MediaStream>>({});
+  /** True when the browser blocked audio playback until the user taps the page. */
+  readonly audioBlocked = signal(false);
+  /** Bumped after the first tap so audio elements retry playing. */
+  readonly audioUnlock = signal(0);
 
   constructor() {
     this.socket.on('rtc:signal', s => void this.handleSignal(s));
     this.socket.on('rtc:peer-left', id => this.closePeer(id));
+    if (typeof document !== 'undefined') {
+      document.addEventListener('pointerdown', () => {
+        if (this.audioBlocked()) {
+          this.audioBlocked.set(false);
+          this.audioUnlock.update(n => n + 1);
+        }
+      });
+    }
     fetch('/ice-servers')
       .then(r => (r.ok ? r.json() : null))
       .then(list => list && (this.iceServers = list))

@@ -142,7 +142,7 @@ export class RoomManager {
    * Find a room by code or name for joining. Permanent rooms need the PIN, unless the
    * player presents a valid reconnect token (they already entered the PIN earlier).
    */
-  async open(roomId: string, opts: { pin?: string; token?: string; clientKey: string }): Promise<OpenResult> {
+  async open(roomId: string, opts: { pin?: string; token?: string; clientKey: string; userId?: string }): Promise<OpenResult> {
     const key = String(roomId ?? '').trim().toLowerCase();
     if (!key) return { ok: false, error: 'Enter a room code or name' };
     const room = this.rooms.get(key) ?? (await this.revive(key));
@@ -150,6 +150,8 @@ export class RoomManager {
     if (!room.named) return { ok: true, room };
 
     if (opts.token && [...room.members.values()].some(m => m.token === opts.token)) return { ok: true, room };
+    // Signed-in players who have sat at this table before don't need the PIN again.
+    if (opts.userId && (await this.store.getStack(room.key, opts.userId)) !== null) return { ok: true, room };
 
     const lockKey = `${opts.clientKey}|${key}`;
     const fail = this.failures.get(lockKey);
@@ -167,6 +169,11 @@ export class RoomManager {
     const count = (fail && !lockExpired ? fail.count : 0) + 1;
     this.failures.set(lockKey, { count, until: count >= MAX_PIN_FAILURES ? Date.now() + LOCKOUT_MS : 0 });
     return { ok: false, error: 'Wrong PIN', needsPin: true };
+  }
+
+  /** Does a room still exist (live, or a permanent room in storage)? */
+  async exists(key: string): Promise<boolean> {
+    return this.rooms.has(key) || (!!roomNameKey(key) && !!(await this.store.getRoom(key)));
   }
 
   /** Drop idle rooms from memory. Permanent rooms come back from storage when someone visits. */

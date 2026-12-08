@@ -5,7 +5,8 @@ import { Server, Socket } from 'socket.io';
 import { ClientEvents, JoinResponse, ServerEvents } from '../../src/app/poker/protocol';
 import { MAX_PLAYERS, Room, Transport, sanitizeName } from './room';
 import { RoomManager } from './rooms';
-import { createStore } from './store';
+import { Store, UserRecord, createStore } from './store';
+import { AuthService } from './auth';
 
 const PORT = Number(process.env.PORT) || 3000;
 const STATIC_DIR = resolve(__dirname, '../../dist/holdem-poker/browser');
@@ -81,6 +82,8 @@ const transport: Transport = {
 };
 
 let manager: RoomManager;
+let store: Store;
+let auth: AuthService;
 
 /** Identify the client for PIN-attempt limiting (Render puts the real IP in x-forwarded-for). */
 function clientKey(socket: Socket<ClientEvents, ServerEvents>): string {
@@ -92,14 +95,25 @@ function clientKey(socket: Socket<ClientEvents, ServerEvents>): string {
 io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
   let room: Room | null = null;
   let memberId: string | null = null;
+  /** Signed-in account on this connection (null = guest). */
+  let user: UserRecord | null = null;
+  let authToken: string | null = null;
 
-  const enter = (r: Room, name: string, avatar: string, token: string | undefined, photo?: string | null): JoinResponse => {
+  const enter = async (r: Room, name: string, avatar: string, token: string | undefined, photo?: string | null): Promise<JoinResponse> => {
     if (room && memberId) room.disconnect(memberId, socket.id);
-    const member = r.join(socket.id, name, avatar, token, photo);
+    // Signed-in players play under their account: same seat on every device, chips restored.
+    const chips = user ? await store.getStack(r.key, user.id) : null;
+    const member = user
+      ? r.join(socket.id, user.displayName, user.avatar, token, user.photo, { userId: user.id, chips })
+      : r.join(socket.id, name, avatar, token, photo);
     if (!member) return { ok: false, error: `Table is full (${MAX_PLAYERS} players max)` };
     room = r;
     memberId = member.id;
     socket.join(r.key);
+    if (user) {
+      user.lastRoom = { key: r.key, name: r.id, named: r.named };
+      void store.updateUser(user.id, { lastRoom: user.lastRoom }).catch(() => {});
+    }
     // The newcomer opens WebRTC connections to everyone already connected.
     const peers = r.connectedMembers().filter(m => m.id !== member.id).map(m => m.id);
     return { ok: true, roomId: r.id, named: r.named, playerId: member.id, token: member.token, peers };
@@ -116,7 +130,7 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
       } else {
         r = manager.createQuick(req?.settings);
       }
-      ack(enter(r, sanitizeName(req?.name), String(req?.avatar ?? ''), undefined, req?.photo));
+      ack(await enter(r, sanitizeName(req?.name), String(req?.avatar ?? ''), undefined, req?.photo));
     } catch (err) {
       console.error('room:create failed', err);
       ack({ ok: false, error: 'Could not create the room — please try again' });
@@ -126,9 +140,11 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
   socket.on('room:join', async (req, ack) => {
     if (typeof ack !== 'function') return;
     try {
-      const res = await manager.open(String(req?.roomId ?? ''), { pin: req?.pin, token: req?.token, clientKey: clientKey(socket) });
+      const res = await manager.open(String(req?.roomId ?? ''), {
+        pin: req?.pin, token: req?.token, clientKey: clientKey(socket), userId: user?.id,
+      });
       if (!res.ok) return ack(res);
-      ack(enter(res.room, sanitizeName(req.name), String(req.avatar ?? ''), req.token, req.photo));
+      ack(await enter(res.room, sanitizeName(req.name), String(req.avatar ?? ''), req.token, req.photo));
     } catch (err) {
       console.error('room:join failed', err);
       ack({ ok: false, error: 'Could not join the room — please try again' });
@@ -141,6 +157,87 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
       room.leave(memberId);
     }
     room = memberId = null;
+    // Leaving on purpose: don't bring them back here automatically next time.
+    if (user) {
+      user.lastRoom = null;
+      void store.updateUser(user.id, { lastRoom: null }).catch(() => {});
+    }
+  });
+
+  // ---------------------------------------------------------------- accounts
+
+  const accountFor = async (u: UserRecord) => auth.toAccount(u, !!u.lastRoom && (await manager.exists(u.lastRoom.key)));
+
+  socket.on('auth:register', async (req, ack) => {
+    if (typeof ack !== 'function') return;
+    try {
+      const res = await auth.register(req);
+      if (!res.ok) return ack(res);
+      user = res.user;
+      authToken = res.token;
+      ack({ ok: true, account: res.account, token: res.token });
+    } catch (err) {
+      console.error('auth:register failed', err);
+      ack({ ok: false, error: 'Could not create the account — please try again' });
+    }
+  });
+
+  socket.on('auth:login', async (req, ack) => {
+    if (typeof ack !== 'function') return;
+    try {
+      const res = await auth.login(req, clientKey(socket));
+      if (!res.ok) return ack(res);
+      user = res.user;
+      authToken = res.token;
+      ack({ ok: true, account: await accountFor(res.user), token: res.token });
+    } catch (err) {
+      console.error('auth:login failed', err);
+      ack({ ok: false, error: 'Could not log in — please try again' });
+    }
+  });
+
+  socket.on('auth:resume', async (token, ack) => {
+    if (typeof ack !== 'function') return;
+    try {
+      const u = await auth.resume(token);
+      if (!u) return ack({ ok: false, error: 'Please log in again' });
+      user = u;
+      authToken = token;
+      ack({ ok: true, account: await accountFor(u) });
+    } catch (err) {
+      console.error('auth:resume failed', err);
+      ack({ ok: false, error: 'Could not restore your login' });
+    }
+  });
+
+  socket.on('auth:logout', () => {
+    void auth.logout(authToken).catch(() => {});
+    user = null;
+    authToken = null;
+  });
+
+  socket.on('auth:profile', async (p, ack) => {
+    if (typeof ack !== 'function') return;
+    if (!user) return ack({ ok: false, error: 'Not logged in' });
+    const updated = await auth.updateProfile(user.id, p ?? {});
+    if (!updated) return ack({ ok: false, error: 'Account not found' });
+    user = updated;
+    if (room && memberId) room.updateProfile(memberId, { name: updated.displayName, avatar: updated.avatar, photo: updated.photo });
+    ack({ ok: true, account: await accountFor(updated) });
+  });
+
+  socket.on('auth:my-hands', async ack => {
+    if (typeof ack !== 'function') return;
+    if (!user) return ack({ error: 'Not logged in' });
+    const me = user.id;
+    const hands = await store.listUserHands(me, 300);
+    ack({
+      youId: me,
+      hands: hands.map(h => ({
+        ...h,
+        players: h.players.map(p => ({ ...p, cards: p.userId === me || p.showed ? p.cards : p.cards.map(() => null) })),
+      })),
+    });
   });
 
   socket.on('game:start', () => {
@@ -230,7 +327,8 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
 });
 
 async function main(): Promise<void> {
-  const store = await createStore();
+  store = await createStore();
+  auth = new AuthService(store);
   manager = new RoomManager(store, transport, undefined, process.env.ADMIN_KEY ?? '');
   if (!process.env.ADMIN_KEY) console.log('♠ Owner tools off — set ADMIN_KEY to delete rooms whose PIN was forgotten');
   console.log(`♠ Storage: ${store.kind === 'postgres' ? 'Postgres (DATABASE_URL)' : `${store.kind} — set DATABASE_URL to keep rooms and hands across restarts`}`);
