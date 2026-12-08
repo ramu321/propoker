@@ -22,25 +22,49 @@ free DuckDNS account for the web address. Nothing to install on your own compute
 2. **Home region:** pick one close to your players, e.g. **US East (Ashburn)**. You can't change it
    later, and free servers can only be created in the home region.
 
-## 2. Create the server
+## 2. Create the network (do this first)
+
+Console → **☰ → Networking → Virtual cloud networks** (compartment: your root compartment) →
+**Actions → Start VCN Wizard → Create VCN with Internet Connectivity → Start VCN Wizard**.
+Name it `poker-pros-vcn`, keep the defaults, **Next → Create**.
+
+This creates the public subnet, internet gateway and routes. (Creating the network inside the
+instance form often leaves the *public IPv4* switch greyed out.)
+
+## 3. Create the server
 
 Console → **Compute → Instances → Create instance**
 
 - **Image:** Canonical **Ubuntu 24.04**
-- **Shape:** *Ampere* → **VM.Standard.A1.Flex**, **2 OCPU, 12 GB RAM** (the free allowance for new
-  accounts). If you get "Out of capacity", try another availability domain or retry later.
-  Fallback: *VM.Standard.E2.1.Micro* (1 GB RAM) also works; the setup script adds swap.
-- **Networking:** keep the default VCN and public subnet, **Assign a public IPv4 address**.
-- **SSH keys:** *Generate a key pair for me* → **download the private key** (keep it safe), or paste
-  your own public key.
-- **Boot volume:** default (about 47–50 GB) is fine.
+- **Shape:** *Ampere* → **VM.Standard.A1.Flex**, 1–2 OCPU / 6–12 GB RAM (Always Free-eligible).
+  Fallback: *Specialty and previous generation* → **VM.Standard.E2.1.Micro** (1 GB RAM; on many
+  accounts only allowed in one availability domain, which the form tells you). The setup script
+  adds swap for it.
+- **Networking:** *Select existing VCN* → `poker-pros-vcn`, *Select existing subnet* →
+  **public subnet-poker-pros-vcn**, turn **Automatically assign public IPv4 address** on.
+- **SSH keys:** *Generate a key pair for me* → **Save private key** (you can't download it again).
+- **Boot volume:** default size, **Balanced** performance (Higher Performance costs money).
 
-Create it, then copy its **Public IP address**.
+Create it, then copy its **Public IP address** from the instance page.
 
-## 3. Open the network ports (Oracle side)
+**"Out of capacity"?** Try each availability domain, a smaller A1 size, a quieter time of day, or
+upgrade to Pay As You Go (Always Free stays free; add a $1 budget alert). Or let Cloud Shell retry
+for you: open **Cloud Shell** (the `>_` icon top right), copy `deploy/grab-a1.sh` into it with
+`nano grab-a1.sh`, and run `bash grab-a1.sh`. It retries every minute until it gets a server and
+leaves an SSH key in Cloud Shell, so you can connect from there with
+`ssh -i ~/.ssh/poker ubuntu@SERVER_IP`.
 
-Instance page → **Subnet** link → **Security Lists → Default Security List → Add Ingress Rules**.
-Add these with *Source CIDR* `0.0.0.0/0`:
+**Still no public IP after creating?** Instance → **Networking** tab → VNIC → **IP administration**
+→ ⋮ → **Edit** → **Ephemeral public IP**.
+
+## 3b. Open the network ports (Oracle side)
+
+Instance page → **Networking** tab → click the **Subnet** name → **Security** tab →
+**Default Security List for poker-pros-vcn** → **Security rules** → **Add Ingress Rules**.
+(Or ☰ → Networking → Virtual cloud networks → your VCN → Security → Default Security List.)
+
+Add these with *Source CIDR* `0.0.0.0/0` (leave Source Port Range empty; use
+**+ Another Ingress Rule** between rows):
 
 | Protocol | Destination port | Why |
 |---|---|---|
@@ -70,17 +94,15 @@ From your computer (Windows: PowerShell; Mac: Terminal):
 ssh -i path/to/ssh-key.key ubuntu@YOUR_SERVER_IP
 ```
 
-The repo is private, so copy the script over (run this on **your computer** in the repo folder, or
-download `deploy/oracle-setup.sh` from GitHub first):
+(Windows says the key's permissions are too open? Right-click the key → Properties → Security
+and leave only your own user.) No SSH on your computer? Use the console's **Cloud Shell**.
+
+The repo is private, so paste the script in: on GitHub open `deploy/oracle-setup.sh` → **Raw** →
+copy everything. On the **server**:
 
 ```bash
-scp -i path/to/ssh-key.key deploy/oracle-setup.sh ubuntu@YOUR_SERVER_IP:~
-```
-
-Then on the **server**:
-
-```bash
-bash oracle-setup.sh
+nano setup.sh        # paste, then Ctrl+O, Enter, Ctrl+X
+bash setup.sh
 ```
 
 It will:
