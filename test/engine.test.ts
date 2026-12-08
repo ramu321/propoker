@@ -143,3 +143,37 @@ console.log('✓ evaluator');
   assert.equal(resolveTheme('midnight').id, 'midnight');
   console.log('✓ holiday themes by date');
 }
+
+// ---- save mid-hand and continue identically
+{
+  const run = (restoreAt: number | null) => {
+    const e0 = new PokerEngine({ smallBlind: 1, bigBlind: 2, startingChips: 200 });
+    ['a', 'b', 'c', 'd'].forEach(id => e0.addPlayer({ id, name: id.toUpperCase(), avatar: '' }));
+    e0.startHand();
+    return e0;
+  };
+  const e = run(null);
+  const script: PlayerAction[] = [{ type: 'call' }, { type: 'raise', amount: 10 }, { type: 'call' }, { type: 'fold' }, { type: 'call' }];
+  let i = 0;
+  for (; i < 2; i++) e.act(e.currentPlayer!.id, script[i]);
+  const snap = JSON.parse(JSON.stringify(e.toSnapshot())); // as if read back from the database
+  const restored = PokerEngine.fromSnapshot(snap);
+  for (let j = i; j < script.length; j++) {
+    e.act(e.currentPlayer!.id, script[j]);
+    restored.act(restored.currentPlayer!.id, script[j]);
+  }
+  // Play both to the end with checks/calls: identical cards and results prove the deck was restored exactly.
+  let guard = 0;
+  while (e.isHandInProgress && guard++ < 50) {
+    const l = e.getLegalActions(e.currentPlayer!.id)!;
+    const a: PlayerAction = l.canCheck ? { type: 'check' } : { type: 'call' };
+    e.act(e.currentPlayer!.id, a);
+    restored.act(restored.currentPlayer!.id, a);
+  }
+  assert.deepEqual(restored.board, e.board, 'same board after restore');
+  assert.deepEqual(restored.players.map(p => p.chips), e.players.map(p => p.chips), 'same chips');
+  assert.deepEqual(restored.winners, e.winners);
+  restored.startHand(); e.startHand();
+  assert.equal(restored.handNumber, e.handNumber);
+  console.log('✓ save mid-hand, restore, identical continuation');
+}

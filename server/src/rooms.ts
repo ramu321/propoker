@@ -1,7 +1,7 @@
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { RoomSettings } from '../../src/app/poker/protocol';
-import { Room, RoomTiming, Transport, newRoomCode, validateSettings } from './room';
+import { Room, RoomSnapshot, RoomTiming, Transport, newRoomCode, validateSettings } from './room';
 import { Store } from './store';
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
@@ -173,7 +173,9 @@ export class RoomManager {
 
   /** Does a room still exist (live, or a permanent room in storage)? */
   async exists(key: string): Promise<boolean> {
-    return this.rooms.has(key) || (!!roomNameKey(key) && !!(await this.store.getRoom(key)));
+    if (this.rooms.has(key)) return true;
+    if (!roomNameKey(key)) return false;
+    return !!(await this.store.getRoom(key)) || !!(await this.store.loadLiveState(key));
   }
 
   /** Drop idle rooms from memory. Permanent rooms come back from storage when someone visits. */
@@ -192,9 +194,19 @@ export class RoomManager {
     let pending = this.reviving.get(key);
     if (!pending) {
       pending = (async () => {
+        const live = this.rooms.get(key);
+        if (live) return live;
         const rec = await this.store.getRoom(key);
+        const state = (await this.store.loadLiveState(key)) as RoomSnapshot | null;
+        // A saved game in progress: bring the table back exactly where it was.
+        if (state?.v === 1 && (!state.named || rec)) {
+          const room = Room.restore(state, this.transport, this.timing, this.store);
+          this.rooms.set(key, room);
+          if (rec) this.pinHashes.set(key, rec.pinHash);
+          return room;
+        }
         if (!rec) return null;
-        return this.rooms.get(key) ?? this.instantiate(rec.name, key, validateSettings(rec.settings), rec.pinHash);
+        return this.instantiate(rec.name, key, validateSettings(rec.settings), rec.pinHash);
       })().finally(() => this.reviving.delete(key));
       this.reviving.set(key, pending);
     }

@@ -1,6 +1,6 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { ProfileService } from './profile.service';
-import { Account, AuthResponse, ProfileUpdate, StoredHand } from './protocol';
+import { Account, AuthResponse, DeviceInfo, ProfileUpdate, StoredHand } from './protocol';
 import { SocketService } from './socket.service';
 
 const TOKEN_KEY = 'poker:authToken';
@@ -61,6 +61,18 @@ export class AccountService {
     if (!res.ok) return res.error;
     this.setAccount(res.account);
     return null;
+  }
+
+  /** Devices signed in to this account. */
+  async devices(): Promise<DeviceInfo[] | null> {
+    const res = await this.socket.timeout(10000).emitWithAck('auth:devices').catch(() => null);
+    return res && 'devices' in res ? res.devices : null;
+  }
+
+  /** Sign out every other device; this one stays signed in. */
+  async logoutOthers(): Promise<boolean> {
+    const res = await this.socket.timeout(10000).emitWithAck('auth:logout-others').catch(() => null);
+    return !!res?.ok;
   }
 
   /** Your hands across every room and device. */

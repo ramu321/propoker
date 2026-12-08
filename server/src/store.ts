@@ -30,6 +30,15 @@ export interface UserRecord {
   lastRoom: { key: string; name: string; named: boolean } | null;
 }
 
+/** A signed-in device (login token), stored hashed. */
+export interface TokenRecord {
+  tokenHash: string;
+  userId: string;
+  device: string;
+  createdAt: number;
+  lastUsedAt: number;
+}
+
 export type UserPatch = Partial<Pick<UserRecord, 'displayName' | 'avatar' | 'photo' | 'lastRoom'>>;
 
 export interface SessionRecord {
@@ -61,16 +70,27 @@ export interface Store {
   getUserById(id: string): Promise<UserRecord | null>;
   getUserByUsername(username: string): Promise<UserRecord | null>;
   updateUser(id: string, patch: UserPatch): Promise<void>;
-  /** Login tokens are stored hashed. */
-  saveToken(tokenHash: string, userId: string): Promise<void>;
-  getUserIdByToken(tokenHash: string): Promise<string | null>;
+  /** Login tokens (one per signed-in device) are stored hashed. */
+  saveToken(tokenHash: string, userId: string, device: string): Promise<void>;
+  getToken(tokenHash: string): Promise<TokenRecord | null>;
+  touchToken(tokenHash: string): Promise<void>;
   deleteToken(tokenHash: string): Promise<void>;
+  listTokens(userId: string): Promise<TokenRecord[]>;
+  /** Log out every device of a user, optionally keeping one. */
+  deleteUserTokens(userId: string, exceptHash?: string): Promise<void>;
   /** Chip stacks of signed-in players per room, so they get their seat back after a restart. */
   saveStacks(roomKey: string, rows: { userId: string; chips: number }[]): Promise<void>;
   getStack(roomKey: string, userId: string): Promise<number | null>;
   clearStacks(roomKey: string): Promise<void>;
   /** Most recent hands a player took part in, across all rooms. */
   listUserHands(userId: string, limit: number): Promise<StoredHand[]>;
+
+  /** Live table state (saved after every change) so a restart continues the game mid-hand. */
+  saveLiveState(roomKey: string, named: boolean, state: unknown): Promise<void>;
+  loadLiveState(roomKey: string): Promise<unknown | null>;
+  deleteLiveState(roomKey: string): Promise<void>;
+  /** Remove saved state of quick (non-permanent) tables idle for longer than maxAgeMs. */
+  pruneLiveStates(maxAgeMs: number): Promise<void>;
 }
 
 // ------------------------------------------------------------------ memory
@@ -82,8 +102,34 @@ export class MemoryStore implements Store {
   protected sessions = new Map<string, SessionSummary>();
   protected hands = new Map<string, StoredHand[]>();
   protected users = new Map<string, UserRecord>();
-  protected tokens = new Map<string, string>();
+  protected tokens = new Map<string, TokenRecord>();
   protected stacks = new Map<string, number>(); // `${roomKey}|${userId}` -> chips
+  protected live = new Map<string, { named: boolean; state: unknown; updatedAt: number }>();
+
+  async saveLiveState(roomKey: string, named: boolean, state: unknown): Promise<void> {
+    this.live.set(roomKey, { named, state, updatedAt: Date.now() });
+    await this.persistLive();
+  }
+
+  async loadLiveState(roomKey: string): Promise<unknown | null> {
+    const v = this.live.get(roomKey);
+    return v ? structuredClone(v.state) : null;
+  }
+
+  async deleteLiveState(roomKey: string): Promise<void> {
+    if (this.live.delete(roomKey)) await this.persistLive();
+  }
+
+  async pruneLiveStates(maxAgeMs: number): Promise<void> {
+    let changed = false;
+    for (const [k, v] of this.live) {
+      if (!v.named && Date.now() - v.updatedAt > maxAgeMs) {
+        this.live.delete(k);
+        changed = true;
+      }
+    }
+    if (changed) await this.persistLive();
+  }
 
   async init(): Promise<void> {}
 
@@ -111,17 +157,35 @@ export class MemoryStore implements Store {
     await this.persistUsers();
   }
 
-  async saveToken(tokenHash: string, userId: string): Promise<void> {
-    this.tokens.set(tokenHash, userId);
+  async saveToken(tokenHash: string, userId: string, device: string): Promise<void> {
+    const now = Date.now();
+    this.tokens.set(tokenHash, { tokenHash, userId, device, createdAt: now, lastUsedAt: now });
     await this.persistTokens();
   }
 
-  async getUserIdByToken(tokenHash: string): Promise<string | null> {
-    return this.tokens.get(tokenHash) ?? null;
+  async getToken(tokenHash: string): Promise<TokenRecord | null> {
+    const t = this.tokens.get(tokenHash);
+    return t ? { ...t } : null;
+  }
+
+  async touchToken(tokenHash: string): Promise<void> {
+    const t = this.tokens.get(tokenHash);
+    if (!t) return;
+    t.lastUsedAt = Date.now();
+    await this.persistTokens();
   }
 
   async deleteToken(tokenHash: string): Promise<void> {
     this.tokens.delete(tokenHash);
+    await this.persistTokens();
+  }
+
+  async listTokens(userId: string): Promise<TokenRecord[]> {
+    return [...this.tokens.values()].filter(t => t.userId === userId).map(t => ({ ...t })).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+  }
+
+  async deleteUserTokens(userId: string, exceptHash?: string): Promise<void> {
+    for (const [k, t] of this.tokens) if (t.userId === userId && k !== exceptHash) this.tokens.delete(k);
     await this.persistTokens();
   }
 
@@ -184,6 +248,7 @@ export class MemoryStore implements Store {
     await this.persistSessions();
     await this.persistAllHands();
     await this.clearStacks(slug);
+    await this.deleteLiveState(slug);
     return existed;
   }
 
@@ -227,6 +292,7 @@ export class MemoryStore implements Store {
   protected async persistUsers(): Promise<void> {}
   protected async persistTokens(): Promise<void> {}
   protected async persistStacks(): Promise<void> {}
+  protected async persistLive(): Promise<void> {}
 }
 
 // -------------------------------------------------------------------- file
@@ -253,8 +319,12 @@ export class FileStore extends MemoryStore {
     for (const r of await read<RoomRecord[]>('rooms.json', [])) this.rooms.set(r.slug, r);
     for (const s of await read<SessionSummary[]>('sessions.json', [])) this.sessions.set(s.id, s);
     for (const u of await read<UserRecord[]>('users.json', [])) this.users.set(u.id, u);
-    for (const [k, v] of Object.entries(await read<Record<string, string>>('tokens.json', {}))) this.tokens.set(k, v);
+    for (const [k, v] of Object.entries(await read<Record<string, TokenRecord | string>>('tokens.json', {}))) {
+      // Older files stored just the user id.
+      this.tokens.set(k, typeof v === 'string' ? { tokenHash: k, userId: v, device: 'Unknown device', createdAt: 0, lastUsedAt: Date.now() } : v);
+    }
     for (const [k, v] of Object.entries(await read<Record<string, number>>('stacks.json', {}))) this.stacks.set(k, v);
+    for (const [k, v] of Object.entries(await read<Record<string, { named: boolean; state: unknown; updatedAt: number }>>('live.json', {}))) this.live.set(k, v);
     const handsPath = join(this.dir, 'hands.jsonl');
     if (existsSync(handsPath)) {
       for (const line of (await readFile(handsPath, 'utf8')).split('\n')) {
@@ -298,6 +368,10 @@ export class FileStore extends MemoryStore {
 
   protected override persistStacks(): Promise<void> {
     return this.enqueue(() => writeFile(join(this.dir, 'stacks.json'), JSON.stringify(Object.fromEntries(this.stacks))));
+  }
+
+  protected override persistLive(): Promise<void> {
+    return this.enqueue(() => writeFile(join(this.dir, 'live.json'), JSON.stringify(Object.fromEntries(this.live))));
   }
 
   protected override persistAllHands(): Promise<void> {
@@ -372,6 +446,15 @@ export class PostgresStore implements Store {
         user_id text not null references poker_users(id) on delete cascade,
         created_at timestamptz not null default now()
       );
+      alter table poker_tokens add column if not exists device text not null default 'Unknown device';
+      alter table poker_tokens add column if not exists last_used_at timestamptz not null default now();
+      create index if not exists poker_tokens_user_idx on poker_tokens (user_id);
+      create table if not exists poker_live (
+        room_key text primary key,
+        named boolean not null default false,
+        data jsonb not null,
+        updated_at timestamptz not null default now()
+      );
       create table if not exists poker_stacks (
         room_key text not null,
         user_id text not null,
@@ -408,6 +491,7 @@ export class PostgresStore implements Store {
   }
 
   async deleteRoom(slug: string): Promise<boolean> {
+    await this.pool.query('delete from poker_live where room_key = $1', [slug]);
     await this.pool.query('delete from poker_stacks where room_key = $1', [slug]);
     await this.pool.query('delete from poker_hands where room_key = $1', [slug]);
     await this.pool.query('delete from poker_sessions where room_key = $1', [slug]);
@@ -490,13 +574,29 @@ export class PostgresStore implements Store {
     if (sets.length) await this.pool.query(`update poker_users set ${sets.join(', ')} where id = $1`, values);
   }
 
-  async saveToken(tokenHash: string, userId: string): Promise<void> {
-    await this.pool.query('insert into poker_tokens (token_hash, user_id) values ($1, $2) on conflict do nothing', [tokenHash, userId]);
+  async saveToken(tokenHash: string, userId: string, device: string): Promise<void> {
+    await this.pool.query(
+      'insert into poker_tokens (token_hash, user_id, device) values ($1, $2, $3) on conflict do nothing',
+      [tokenHash, userId, device],
+    );
   }
 
-  async getUserIdByToken(tokenHash: string): Promise<string | null> {
-    const { rows } = await this.pool.query('select user_id from poker_tokens where token_hash = $1', [tokenHash]);
-    return rows[0]?.user_id ?? null;
+  async getToken(tokenHash: string): Promise<TokenRecord | null> {
+    const { rows } = await this.pool.query('select * from poker_tokens where token_hash = $1', [tokenHash]);
+    return rows[0] ? tokenFromRow(rows[0]) : null;
+  }
+
+  async touchToken(tokenHash: string): Promise<void> {
+    await this.pool.query('update poker_tokens set last_used_at = now() where token_hash = $1', [tokenHash]);
+  }
+
+  async listTokens(userId: string): Promise<TokenRecord[]> {
+    const { rows } = await this.pool.query('select * from poker_tokens where user_id = $1 order by last_used_at desc', [userId]);
+    return rows.map(tokenFromRow);
+  }
+
+  async deleteUserTokens(userId: string, exceptHash?: string): Promise<void> {
+    await this.pool.query('delete from poker_tokens where user_id = $1 and token_hash <> $2', [userId, exceptHash ?? '']);
   }
 
   async deleteToken(tokenHash: string): Promise<void> {
@@ -522,6 +622,31 @@ export class PostgresStore implements Store {
     await this.pool.query('delete from poker_stacks where room_key = $1', [roomKey]);
   }
 
+  async saveLiveState(roomKey: string, named: boolean, state: unknown): Promise<void> {
+    await this.pool.query(
+      `insert into poker_live (room_key, named, data, updated_at) values ($1, $2, $3, now())
+       on conflict (room_key) do update set named = excluded.named, data = excluded.data, updated_at = now()`,
+      [roomKey, named, JSON.stringify(state)],
+    );
+  }
+
+  async loadLiveState(roomKey: string): Promise<unknown | null> {
+    const { rows } = await this.pool.query('select data from poker_live where room_key = $1', [roomKey]);
+    if (!rows[0]) return null;
+    return typeof rows[0].data === 'string' ? JSON.parse(rows[0].data) : rows[0].data;
+  }
+
+  async deleteLiveState(roomKey: string): Promise<void> {
+    await this.pool.query('delete from poker_live where room_key = $1', [roomKey]);
+  }
+
+  async pruneLiveStates(maxAgeMs: number): Promise<void> {
+    await this.pool.query(
+      `delete from poker_live where not named and updated_at < now() - ($1 || ' milliseconds')::interval`,
+      [String(Math.floor(maxAgeMs))],
+    );
+  }
+
   async listUserHands(userId: string, limit: number): Promise<StoredHand[]> {
     const { rows } = await this.pool.query(
       'select data from poker_hands where $1 = any(user_ids) order by ended_at desc limit $2',
@@ -529,6 +654,13 @@ export class PostgresStore implements Store {
     );
     return rows.map(r => (typeof r.data === 'string' ? JSON.parse(r.data) : r.data));
   }
+}
+
+function tokenFromRow(r: any): TokenRecord {
+  return {
+    tokenHash: r.token_hash, userId: r.user_id, device: r.device ?? 'Unknown device',
+    createdAt: new Date(r.created_at).getTime(), lastUsedAt: new Date(r.last_used_at ?? r.created_at).getTime(),
+  };
 }
 
 export function userFromRow(r: any): UserRecord {

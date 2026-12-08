@@ -4,6 +4,27 @@ import {
   Card, EventKind, GameConfig, LegalActions, LogEntry, Player, PlayerAction, Pot, Street, Winner,
 } from './models';
 
+export interface EngineSnapshot {
+  config: GameConfig;
+  players: Player[];
+  board: Card[];
+  street: Street;
+  dealerIndex: number;
+  smallBlindIndex: number;
+  bigBlindIndex: number;
+  currentIndex: number;
+  currentBet: number;
+  minRaise: number;
+  pots: Pot[];
+  winners: Winner[];
+  handNumber: number;
+  log: LogEntry[];
+  logId: number;
+  deck: Card[];
+  leaving: string[];
+  aggression: number;
+}
+
 /**
  * Pure, framework-agnostic No-Limit Texas Hold'em engine.
  * Can run in the browser (local play) or on a Node server (multiplayer).
@@ -30,6 +51,55 @@ export class PokerEngine {
   private aggression = 0;
 
   constructor(public config: GameConfig) {}
+
+  // ------------------------------------------------------------ save/restore
+
+  /** Everything needed to continue this table later, mid-hand, exactly where it was. */
+  toSnapshot(): EngineSnapshot {
+    return structuredClone({
+      config: this.config,
+      players: this.players,
+      board: this.board,
+      street: this.street,
+      dealerIndex: this.dealerIndex,
+      smallBlindIndex: this.smallBlindIndex,
+      bigBlindIndex: this.bigBlindIndex,
+      currentIndex: this.currentIndex,
+      currentBet: this.currentBet,
+      minRaise: this.minRaise,
+      pots: this.pots,
+      winners: this.winners,
+      handNumber: this.handNumber,
+      log: this.log,
+      logId: this.logId,
+      deck: this.deck.snapshot(),
+      leaving: [...this.leaving],
+      aggression: this.aggression,
+    });
+  }
+
+  static fromSnapshot(snap: EngineSnapshot): PokerEngine {
+    const e = new PokerEngine({ ...snap.config });
+    const s = structuredClone(snap);
+    e.players = s.players;
+    e.board = s.board;
+    e.street = s.street;
+    e.dealerIndex = s.dealerIndex;
+    e.smallBlindIndex = s.smallBlindIndex;
+    e.bigBlindIndex = s.bigBlindIndex;
+    e.currentIndex = s.currentIndex;
+    e.currentBet = s.currentBet;
+    e.minRaise = s.minRaise;
+    e.pots = s.pots;
+    e.winners = s.winners;
+    e.handNumber = s.handNumber;
+    e.log = s.log;
+    e.logId = s.logId;
+    e.deck.restore(s.deck);
+    e.leaving = new Set(s.leaving);
+    e.aggression = s.aggression;
+    return e;
+  }
 
   // ---------------------------------------------------------------- seating
 

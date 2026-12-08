@@ -3,7 +3,7 @@ import { Card, PlayerAction } from '../../src/app/poker/models';
 import { describeHand } from '../../src/app/poker/hand-evaluator';
 import { cardToString } from '../../src/app/poker/deck';
 import { AUTO_THEME, THEMES, findTheme } from '../../src/app/poker/themes';
-import { PokerEngine } from '../../src/app/poker/poker-engine';
+import { EngineSnapshot, PokerEngine } from '../../src/app/poker/poker-engine';
 import {
   ChatMessage, HistoryResponse, MediaState, ProfileUpdate, PublicPlayer, RoomSettings, StoredHand, TableView,
 } from '../../src/app/poker/protocol';
@@ -29,6 +29,36 @@ export interface Transport {
   /** Tell one client the room no longer exists. */
   closed(socketId: string, reason: string): void;
 }
+
+/** Everything about a live table, saved to the database so a restart continues the game. */
+export interface RoomSnapshot {
+  v: 1;
+  id: string;
+  key: string;
+  named: boolean;
+  settings: RoomSettings;
+  hostId: string;
+  phase: 'lobby' | 'playing';
+  paused: boolean;
+  pausedBy: string | null;
+  chat: ChatMessage[];
+  chatId: number;
+  sessionId: string;
+  sessionSaved: boolean;
+  handStart: HandStart | null;
+  lastSavedHand: number;
+  pendingHand: StoredHand | null;
+  shown: string[];
+  members: { id: string; userId?: string; token: string; name: string; avatar: string }[];
+  engine: EngineSnapshot;
+  turnFor: string | null;
+  turnRemainingMs: number | null;
+  savedAt: number;
+}
+
+/** After a restart, players have this long to come back before their seat is given up. */
+const RESTORE_GRACE_MS = 15 * 60_000;
+const SNAPSHOT_DEBOUNCE_MS = 300;
 
 export interface RoomOptions {
   /** Lower-case lookup key (defaults to the lower-cased id). */
@@ -68,7 +98,7 @@ interface Member {
  * Every seated player can use the admin controls (start, pause, reset).
  */
 export class Room {
-  readonly engine: PokerEngine;
+  engine: PokerEngine;
   readonly members = new Map<string, Member>();
   /** Creator of the table (shown with a ★). Admin controls are open to everyone. */
   hostId = '';
@@ -90,7 +120,7 @@ export class Room {
   readonly named: boolean;
   private store: Store | null;
   /** Current play session; a reset starts a new one. */
-  sessionId = randomUUID();
+  sessionId: string = randomUUID();
   private sessionSaved = false;
   private handStart: HandStart | null = null;
   private lastSavedHand = 0;
@@ -103,6 +133,9 @@ export class Room {
   private shown = new Set<string>();
   /** Database writes run in order, never blocking the game. */
   private persist: Promise<void> = Promise.resolve();
+  private snapshotTimer?: ReturnType<typeof setTimeout>;
+  /** Restored after a restart: paused until everyone in the hand is back. */
+  private waitingForReturn = false;
 
   constructor(
     readonly id: string,
@@ -152,6 +185,7 @@ export class Room {
       this.addLog(`${existing.name} is back`);
       this.broadcastPhotos();
       this.broadcast();
+      this.maybeAutoResume();
       return existing;
     }
     if (this.members.size >= MAX_PLAYERS) return null;
@@ -183,7 +217,7 @@ export class Room {
     const rows = (only ?? [...this.members.values()])
       .filter(m => m.userId)
       .map(m => ({ userId: m.userId!, chips: this.engine.find(m.id)?.chips ?? 0 }));
-    if (rows.length) this.queue(() => this.store!.saveStacks(this.key, rows));
+    if (rows.length) this.queue(st => st.saveStacks(this.key, rows));
   }
 
   /** Socket dropped: keep the seat for a grace period so the player can reconnect. */
@@ -276,16 +310,33 @@ export class Room {
       this.nextHandTimer = undefined;
       this.addLog(`⏸ ${m.name} paused the game`);
     } else {
-      this.paused = false;
-      this.pausedBy = null;
-      this.addLog(`▶ ${m.name} resumed the game`);
-      if (this.turnFor) this.startClock(this.turnFor, this.frozenTurnMs ?? this.turnMsFor(this.turnFor));
-      this.frozenTurnMs = null;
-      this.maybeStartNextHand();
+      this.resumeGame(`▶ ${m.name} resumed the game`);
+      return null;
     }
     this.lastActivity = Date.now();
     this.broadcast();
     return null;
+  }
+
+  private resumeGame(logText: string): void {
+    this.paused = false;
+    this.pausedBy = null;
+    this.waitingForReturn = false;
+    this.addLog(logText);
+    if (this.turnFor) this.startClock(this.turnFor, this.frozenTurnMs ?? this.turnMsFor(this.turnFor));
+    this.frozenTurnMs = null;
+    this.maybeStartNextHand();
+    this.lastActivity = Date.now();
+    this.broadcast();
+  }
+
+  /** After a restart: carry on automatically once everyone seated in the hand has reconnected. */
+  private maybeAutoResume(): void {
+    if (!this.waitingForReturn) return;
+    const seated = this.engine.players.filter(p => !p.sittingOut && (p.holeCards.length === 2 || !this.engine.isHandInProgress));
+    if (seated.length && seated.every(p => this.members.get(p.id)?.socketId)) {
+      this.resumeGame('▶ Everyone is back — game resumed');
+    }
   }
 
   /** Change the table theme for everyone. Permanent rooms remember it. */
@@ -296,7 +347,7 @@ export class Room {
     if (theme === this.settings.theme) return null;
     this.settings = { ...this.settings, theme };
     this.addLog(`${m.name} changed the table theme to ${theme === AUTO_THEME ? 'Auto (holidays)' : findTheme(theme).name}`);
-    if (this.named) this.queue(() => this.store!.updateRoomSettings(this.key, this.settings));
+    if (this.named) this.queue(st => st.updateRoomSettings(this.key, this.settings));
     this.lastActivity = Date.now();
     this.broadcast();
     return null;
@@ -320,13 +371,13 @@ export class Room {
     this.shown.clear();
     this.handStart = null;
     this.startNewSession();
-    if (this.named) this.queue(() => this.store!.updateRoomSettings(this.key, this.settings));
+    if (this.named) this.queue(st => st.updateRoomSettings(this.key, this.settings));
     this.engine.resetTable({
       smallBlind: this.settings.smallBlind,
       bigBlind: this.settings.bigBlind,
       startingChips: this.settings.startingChips,
     });
-    this.queue(() => this.store!.clearStacks(this.key));
+    this.queue(st => st.clearStacks(this.key));
     this.saveStacks();
     this.addLog(`${m.name} reset the table`);
     this.lastActivity = Date.now();
@@ -436,6 +487,8 @@ export class Room {
       if (m.socketId) this.transport.closed(m.socketId, reason);
     }
     this.pendingHand = null; // the room's history is being deleted
+    clearTimeout(this.snapshotTimer);
+    this.queue(st => st.deleteLiveState(this.key));
     this.store = null;
     clearTimeout(this.turnTimer);
     clearTimeout(this.nextHandTimer);
@@ -444,9 +497,10 @@ export class Room {
 
   dispose(): void {
     this.commitPendingHand();
+    if (this.snapshotTimer) this.saveSnapshotNow();
     if (this.sessionSaved) {
       const id = this.sessionId;
-      this.queue(() => this.store!.endSession(id, Date.now()));
+      this.queue(st => st.endSession(id, Date.now()));
     }
     clearTimeout(this.turnTimer);
     clearTimeout(this.nextHandTimer);
@@ -518,7 +572,7 @@ export class Room {
     if (!this.sessionSaved) {
       this.sessionSaved = true;
       const session = { id: this.sessionId, roomKey: this.key, roomName: this.id, startedAt: start.startedAt };
-      this.queue(() => this.store!.createSession(session));
+      this.queue(st => st.createSession(session));
     }
     this.pendingHand = hand;
     this.saveStacks();
@@ -529,7 +583,7 @@ export class Room {
     const hand = this.pendingHand;
     if (!hand) return;
     this.pendingHand = null;
-    this.queue(() => this.store!.saveHand(hand));
+    this.queue(st => st.saveHand(hand));
   }
 
   /**
@@ -563,15 +617,18 @@ export class Room {
   private startNewSession(): void {
     if (this.sessionSaved) {
       const id = this.sessionId;
-      this.queue(() => this.store!.endSession(id, Date.now()));
+      this.queue(st => st.endSession(id, Date.now()));
     }
     this.sessionId = randomUUID();
     this.sessionSaved = false;
   }
 
-  private queue(task: () => Promise<void>): void {
-    if (!this.store) return;
-    this.persist = this.persist.then(task).catch(err => console.error(`[room ${this.id}] storage error:`, err));
+  /** Run a storage write after the previous ones. The store is captured now, so writes queued
+   *  just before the room closes still complete. */
+  private queue(task: (store: Store) => Promise<void>): void {
+    const store = this.store;
+    if (!store) return;
+    this.persist = this.persist.then(() => task(store)).catch(err => console.error(`[room ${this.id}] storage error:`, err));
   }
 
   /** Wait for pending saves (used by tests and before shutdown). */
@@ -616,6 +673,82 @@ export class Room {
     for (const m of this.members.values()) {
       if (m.socketId) this.transport.sendState(m.socketId, this.viewFor(m.id));
     }
+    this.scheduleSnapshot();
+  }
+
+  // ------------------------------------------------------- live state in the DB
+
+  /** Every change ends in broadcast(), so this saves the table shortly after each change. */
+  private scheduleSnapshot(): void {
+    if (!this.store) return;
+    clearTimeout(this.snapshotTimer);
+    this.snapshotTimer = setTimeout(() => this.saveSnapshotNow(), SNAPSHOT_DEBOUNCE_MS);
+  }
+
+  private saveSnapshotNow(): void {
+    clearTimeout(this.snapshotTimer);
+    this.snapshotTimer = undefined;
+    if (!this.store) return;
+    const snap = this.snapshot();
+    this.queue(st => st.saveLiveState(this.key, this.named, snap));
+  }
+
+  snapshot(): RoomSnapshot {
+    let turnRemainingMs: number | null = null;
+    if (this.paused) turnRemainingMs = this.frozenTurnMs;
+    else if (this.turnDeadline) turnRemainingMs = Math.max(1000, this.turnDeadline - Date.now());
+    return {
+      v: 1,
+      id: this.id, key: this.key, named: this.named, settings: this.settings, hostId: this.hostId,
+      phase: this.phase, paused: this.paused, pausedBy: this.pausedBy,
+      chat: this.chat, chatId: this.chatId,
+      sessionId: this.sessionId, sessionSaved: this.sessionSaved,
+      handStart: this.handStart, lastSavedHand: this.lastSavedHand, pendingHand: this.pendingHand,
+      shown: [...this.shown],
+      // Photos and live connections aren't saved; players resend them when they reconnect.
+      members: [...this.members.values()].map(m => ({ id: m.id, userId: m.userId, token: m.token, name: m.name, avatar: m.avatar })),
+      engine: this.engine.toSnapshot(),
+      turnFor: this.turnFor,
+      turnRemainingMs,
+      savedAt: Date.now(),
+    };
+  }
+
+  /**
+   * Rebuild a table from the database after a restart. Nobody is connected yet, so a game in
+   * progress comes back paused and carries on by itself once everyone in the hand has returned
+   * (or anyone presses Resume). Players who don't return within 15 minutes lose their seat.
+   */
+  static restore(snap: RoomSnapshot, transport: Transport, timing: RoomTiming = DEFAULT_TIMING, store: Store | null = null): Room {
+    const r = new Room(snap.id, snap.settings, transport, timing, { key: snap.key, named: snap.named, store });
+    r.engine = PokerEngine.fromSnapshot(snap.engine);
+    r.hostId = snap.hostId;
+    r.phase = snap.phase;
+    r.chat = snap.chat ?? [];
+    r.chatId = snap.chatId ?? 0;
+    r.sessionId = snap.sessionId;
+    r.sessionSaved = snap.sessionSaved;
+    r.handStart = snap.handStart;
+    r.lastSavedHand = snap.lastSavedHand;
+    r.pendingHand = snap.pendingHand;
+    r.shown = new Set(snap.shown ?? []);
+    for (const m of snap.members) {
+      const member: Member = { ...m, photo: null, socketId: null, media: { mic: false, cam: false } };
+      member.dropTimer = setTimeout(() => r.leave(member.id), Math.max(timing.disconnectGraceMs, RESTORE_GRACE_MS));
+      r.members.set(member.id, member);
+    }
+    r.turnFor = snap.turnFor;
+    if (r.phase === 'playing') {
+      // Freeze everything until players are back.
+      r.paused = true;
+      r.waitingForReturn = true;
+      r.pausedBy = snap.paused ? snap.pausedBy : 'the server restarting — waiting for everyone to return';
+      r.frozenTurnMs = snap.turnFor ? snap.turnRemainingMs ?? r.settings.turnSeconds * 1000 : null;
+      if (snap.paused) r.waitingForReturn = false; // it was paused on purpose: wait for Resume
+    }
+    r.engine.addLog('♻ Table restored after a server restart');
+    r.lastActivity = Date.now();
+    return r;
   }
 
   private broadcastPhotos(): void {

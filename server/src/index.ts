@@ -6,7 +6,7 @@ import { ClientEvents, JoinResponse, ServerEvents } from '../../src/app/poker/pr
 import { MAX_PLAYERS, Room, Transport, sanitizeName } from './room';
 import { RoomManager } from './rooms';
 import { Store, UserRecord, createStore } from './store';
-import { AuthService } from './auth';
+import { AuthService, deviceLabel } from './auth';
 
 const PORT = Number(process.env.PORT) || 3000;
 const STATIC_DIR = resolve(__dirname, '../../dist/holdem-poker/browser');
@@ -171,7 +171,7 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
   socket.on('auth:register', async (req, ack) => {
     if (typeof ack !== 'function') return;
     try {
-      const res = await auth.register(req);
+      const res = await auth.register(req, deviceLabel(socket.handshake.headers['user-agent'] as string | undefined));
       if (!res.ok) return ack(res);
       user = res.user;
       authToken = res.token;
@@ -185,7 +185,7 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
   socket.on('auth:login', async (req, ack) => {
     if (typeof ack !== 'function') return;
     try {
-      const res = await auth.login(req, clientKey(socket));
+      const res = await auth.login(req, clientKey(socket), deviceLabel(socket.handshake.headers['user-agent'] as string | undefined));
       if (!res.ok) return ack(res);
       user = res.user;
       authToken = res.token;
@@ -214,6 +214,19 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
     void auth.logout(authToken).catch(() => {});
     user = null;
     authToken = null;
+  });
+
+  socket.on('auth:devices', async ack => {
+    if (typeof ack !== 'function') return;
+    if (!user) return ack({ error: 'Not logged in' });
+    ack({ devices: await auth.devices(user.id, authToken) });
+  });
+
+  socket.on('auth:logout-others', async ack => {
+    if (typeof ack !== 'function') return;
+    if (!user) return ack({ ok: false });
+    await auth.logoutOthers(user.id, authToken);
+    ack({ ok: true });
   });
 
   socket.on('auth:profile', async (p, ack) => {
@@ -334,6 +347,8 @@ async function main(): Promise<void> {
   console.log(`♠ Storage: ${store.kind === 'postgres' ? 'Postgres (DATABASE_URL)' : `${store.kind} — set DATABASE_URL to keep rooms and hands across restarts`}`);
   // Drop idle rooms from memory (permanent rooms come back from storage on the next visit).
   setInterval(() => manager.cleanup(ROOM_IDLE_MS), 60_000).unref();
+  // Saved state of quick tables nobody has used for a day is cleaned up (permanent rooms are kept).
+  setInterval(() => void store.pruneLiveStates(24 * 60 * 60_000).catch(() => {}), 60 * 60_000).unref();
   http.listen(PORT, () => console.log(`♠ Poker server on http://localhost:${PORT}`));
 }
 

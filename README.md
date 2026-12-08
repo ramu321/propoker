@@ -84,6 +84,21 @@ can join. Players who already entered the PIN reconnect automatically.
   *Create a table → Permanent room → "Name taken and nobody remembers the PIN?"*, enter the room
   name and the admin key to delete it, then create it again. Five wrong keys lock that device out for a minute.
 
+## Live tables saved in the database (no lost hands)
+
+Shortly after every change (each bet, card, chat message, pause…) the server saves the whole table to
+Postgres: the deck order, hole cards, board, bets, pots, whose turn it is, the time left, chat and seats.
+If the server restarts, redeploys or the free plan puts it to sleep, the next visit restores the table
+exactly where it was, **mid-hand**:
+
+- It comes back **paused** and resumes by itself as soon as everyone in the hand has reconnected
+  (or anyone presses Resume). A game that was paused on purpose stays paused.
+- Players reconnect to their own seats automatically (guests by their saved reconnect token,
+  signed-in players by account). Seats of players who don't return within 15 minutes are released.
+- Permanent rooms keep their saved state; quick tables unused for a day are cleaned up.
+- Login sessions are database-backed too: each signed-in device has a hashed token. Devices unused for
+  30 days are signed out, and Profile → *Signed-in devices* lists them with *Log out all other devices*.
+
 ## Hand history (saved on the server)
 
 Every completed hand is saved with blinds, each player's starting/ending chips, all hole cards,

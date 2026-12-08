@@ -9,9 +9,24 @@ const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) =>
 export const USERNAME_RULE = 'Username: 3–20 letters, numbers, . _ or -';
 export const PASSWORD_RULE = 'Password must be at least 6 characters';
 const MAX_LOGIN_FAILURES = 8;
+/** A device stays signed in while it's used at least once every 30 days. */
+export const SESSION_IDLE_MS = 30 * 24 * 60 * 60_000;
+const TOUCH_EVERY_MS = 60 * 60_000;
 const LOGIN_LOCKOUT_MS = 2 * 60_000;
 
 export type AuthResult = { ok: true; account: Account; token: string; user: UserRecord } | { ok: false; error: string };
+
+/** Friendly device name from a browser user-agent, e.g. "iPhone · Safari". */
+export function deviceLabel(userAgent: string | undefined): string {
+  const ua = userAgent ?? '';
+  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android'
+    : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'Device';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\/|Opera/.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox'
+    : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  return `${os} · ${browser}`;
+}
+
+export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
 export function usernameKey(name: string): string | null {
   const n = String(name ?? '').trim();
@@ -32,7 +47,6 @@ async function checkPassword(password: string, stored: string): Promise<boolean>
   return timingSafeEqual(actual, expected);
 }
 
-const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
 /** Player accounts: sign up, log in, stay logged in (token), profile. */
 export class AuthService {
@@ -40,7 +54,7 @@ export class AuthService {
 
   constructor(private store: Store) {}
 
-  async register(req: { username: string; password: string; displayName?: string; avatar?: string; photo?: string | null }): Promise<AuthResult> {
+  async register(req: { username: string; password: string; displayName?: string; avatar?: string; photo?: string | null }, device = 'Device'): Promise<AuthResult> {
     const username = usernameKey(req?.username);
     if (!username) return { ok: false, error: USERNAME_RULE };
     if (typeof req.password !== 'string' || req.password.length < 6 || req.password.length > 200) {
@@ -57,10 +71,10 @@ export class AuthService {
       lastRoom: null,
     };
     if (!(await this.store.createUser(user))) return { ok: false, error: 'That username is taken — try another or log in' };
-    return this.issue(user);
+    return this.issue(user, device);
   }
 
-  async login(req: { username: string; password: string }, clientKey: string): Promise<AuthResult> {
+  async login(req: { username: string; password: string }, clientKey: string, device = 'Device'): Promise<AuthResult> {
     const username = usernameKey(req?.username);
     const lockKey = `${clientKey}|${username ?? ''}`;
     const fail = this.failures.get(lockKey);
@@ -76,14 +90,34 @@ export class AuthService {
       return { ok: false, error: 'Wrong username or password' };
     }
     this.failures.delete(lockKey);
-    return this.issue(user!);
+    return this.issue(user!, device);
   }
 
   /** Stay logged in: exchange a saved token for the account. */
   async resume(token: string): Promise<UserRecord | null> {
     if (typeof token !== 'string' || token.length < 20) return null;
-    const userId = await this.store.getUserIdByToken(hashToken(token));
-    return userId ? this.store.getUserById(userId) : null;
+    const hash = hashToken(token);
+    const t = await this.store.getToken(hash);
+    if (!t) return null;
+    if (Date.now() - t.lastUsedAt > SESSION_IDLE_MS) {
+      await this.store.deleteToken(hash); // unused for 30 days: signed out
+      return null;
+    }
+    if (Date.now() - t.lastUsedAt > TOUCH_EVERY_MS) await this.store.touchToken(hash);
+    return this.store.getUserById(t.userId);
+  }
+
+  /** Signed-in devices for the account; `current` marks this one. */
+  async devices(userId: string, currentToken: string | null): Promise<{ id: string; device: string; createdAt: number; lastUsedAt: number; current: boolean }[]> {
+    const current = currentToken ? hashToken(currentToken) : '';
+    return (await this.store.listTokens(userId)).map(t => ({
+      id: t.tokenHash.slice(0, 12), device: t.device, createdAt: t.createdAt, lastUsedAt: t.lastUsedAt, current: t.tokenHash === current,
+    }));
+  }
+
+  /** Sign out all other devices (keep this one). */
+  async logoutOthers(userId: string, currentToken: string | null): Promise<void> {
+    await this.store.deleteUserTokens(userId, currentToken ? hashToken(currentToken) : undefined);
   }
 
   async logout(token: string | null): Promise<void> {
@@ -110,9 +144,9 @@ export class AuthService {
     };
   }
 
-  private async issue(user: UserRecord): Promise<AuthResult> {
+  private async issue(user: UserRecord, device: string): Promise<AuthResult> {
     const token = randomBytes(32).toString('base64url');
-    await this.store.saveToken(hashToken(token), user.id);
+    await this.store.saveToken(hashToken(token), user.id, device);
     return { ok: true, account: this.toAccount(user), token, user };
   }
 }

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TableView } from '../../src/app/poker/protocol';
-import { AuthService } from '../src/auth';
+import { AuthService, deviceLabel, hashToken } from '../src/auth';
 import { Transport } from '../src/room';
 import { RoomManager } from '../src/rooms';
 import { FileStore } from '../src/store';
@@ -46,6 +46,22 @@ async function main() {
     assert.equal(resumed?.id, reg.user.id, 'token keeps you logged in');
     await a.auth.logout(login.token);
     assert.equal(await a.auth.resume(login.token), null, 'logout invalidates the token');
+
+    // devices + log out others + 30-day expiry
+    const d1 = await a.auth.login({ username: 'ram', password: 'secret1' }, 'ipA', 'iPhone · Safari');
+    const d2 = await a.auth.login({ username: 'ram', password: 'secret1' }, 'ipB', 'Windows · Chrome');
+    assert.ok(d1.ok && d2.ok);
+    const devs = await a.auth.devices(reg.user.id, d2.token);
+    assert.ok(devs.some(d => d.device === 'iPhone · Safari') && devs.find(d => d.current)?.device === 'Windows · Chrome');
+    await a.auth.logoutOthers(reg.user.id, d2.token);
+    assert.equal(await a.auth.resume(d1.token), null, 'other device signed out');
+    assert.equal((await a.auth.resume(d2.token))?.id, reg.user.id, 'this device still signed in');
+    const tok = await a.store.getToken(hashToken(d2.token));
+    tok!.lastUsedAt = Date.now() - 31 * 24 * 3600_000;
+    (a.store as any).tokens.set(tok!.tokenHash, tok);
+    assert.equal(await a.auth.resume(d2.token), null, 'unused for 30+ days: signed out');
+    assert.equal(deviceLabel('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1'), 'iPhone · Safari');
+    console.log('✓ device list, log out other devices, 30-day expiry');
     for (let i = 0; i < 8; i++) await a.auth.login({ username: 'ram', password: 'bad' }, 'ip2');
     assert.match((await a.auth.login({ username: 'ram', password: 'secret1' }, 'ip2') as { error: string }).error, /Too many/);
     console.log('✓ sign up, log in, stay logged in, log out, lockout');

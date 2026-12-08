@@ -47,6 +47,16 @@ export class Deck {
   get remaining(): number {
     return this.cards.length;
   }
+
+  /** Remaining cards in order (top of the deck last), for saving a game in progress. */
+  snapshot(): Card[] {
+    return this.cards.map(c => ({ ...c }));
+  }
+
+  /** Put back a saved deck exactly as it was — no reshuffle. */
+  restore(cards: Card[]): void {
+    this.cards = cards.map(c => ({ ...c }));
+  }
 }
 
 const RANDOM_BUFFER = new Uint32Array(64);

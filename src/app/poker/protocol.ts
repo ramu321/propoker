@@ -182,6 +182,14 @@ export interface Account {
   lastRoom: { roomId: string; named: boolean } | null;
 }
 
+export interface DeviceInfo {
+  id: string;
+  device: string;
+  createdAt: number;
+  lastUsedAt: number;
+  current: boolean;
+}
+
 export type AuthResponse = { ok: true; account: Account; token: string } | { ok: false; error: string };
 
 export interface MediaState {
@@ -221,6 +229,10 @@ export interface ClientEvents {
   /** Stay logged in: send the saved token after (re)connecting. */
   'auth:resume': (token: string, ack: (res: { ok: true; account: Account } | { ok: false; error: string }) => void) => void;
   'auth:logout': () => void;
+  /** Signed-in devices for your account. */
+  'auth:devices': (ack: (res: { devices: DeviceInfo[] } | { error: string }) => void) => void;
+  /** Sign out every other device (this one stays signed in). */
+  'auth:logout-others': (ack: (res: { ok: boolean }) => void) => void;
   'auth:profile': (p: ProfileUpdate, ack: (res: { ok: true; account: Account } | { ok: false; error: string }) => void) => void;
   /** Your hands across all rooms (signed-in players). */
   'auth:my-hands': (ack: (res: { hands: StoredHand[]; youId: string } | { error: string }) => void) => void;

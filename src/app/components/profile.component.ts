@@ -53,6 +53,21 @@ export const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', 
               <button class="btn ghost" (click)="closed.emit()">Cancel</button>
               <button class="btn primary" [disabled]="!name.trim()" (click)="save()">Save profile</button>
             </div>
+            @if (accounts.account()) {
+              <div class="devices">
+                <div class="label">Signed-in devices</div>
+                @for (d of devices(); track d.id) {
+                  <div class="dev" [class.cur]="d.current">
+                    <span>{{ d.device }}{{ d.current ? ' (this device)' : '' }}</span>
+                    <span class="dim">last used {{ d.lastUsedAt | date: 'MMM d, h:mm a' }}</span>
+                  </div>
+                } @empty { <div class="dim">Loading…</div> }
+                @if (devices().length > 1) {
+                  <button class="btn ghost" (click)="logoutOthers()">Log out all other devices</button>
+                }
+                <div class="dim small">Devices unused for 30 days are signed out automatically.</div>
+              </div>
+            }
             @if (accounts.account(); as a) {
               <p class="note">Signed in as <b>&#64;{{ a.username }}</b> — your profile and hand history are saved to your account and follow you to any device.</p>
             } @else {
@@ -120,6 +135,10 @@ export const AVATARS = ['😎', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', 
     .actions { display: flex; justify-content: flex-end; gap: 8px; }
     .note { margin: 0; font-size: 12px; color: #8b82b3; }
     .err { color: #fca5a5; font-size: 13px; }
+    .devices { display: flex; flex-direction: column; gap: 6px; background: #0e0b1a; border: 1px solid #2a2342; border-radius: 10px; padding: 10px; }
+    .dev { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; flex-wrap: wrap; }
+    .dev.cur span:first-child { color: #4ade80; font-weight: 700; }
+    .small { font-size: 11px; }
     .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
     .stats div { background: #0e0b1a; border: 1px solid #2a2342; border-radius: 10px; padding: 10px 6px; text-align: center; display: flex; flex-direction: column; gap: 2px; }
     .stats .wide { grid-column: span 4; }
@@ -157,7 +176,20 @@ export class ProfileComponent {
   records = computed(() => (this.accounts.account() ? this.remote() ?? [] : this.profiles.history()));
   stats = computed(() => computeStats(this.records()));
 
+  devices = signal<import('../poker/protocol').DeviceInfo[]>([]);
+
+  async loadDevices(): Promise<void> {
+    if (!this.accounts.account()) return;
+    this.devices.set((await this.accounts.devices()) ?? []);
+  }
+
+  async logoutOthers(): Promise<void> {
+    if (!confirm('Sign out all your other devices?')) return;
+    if (await this.accounts.logoutOthers()) await this.loadDevices();
+  }
+
   ngOnInit(): void {
+    void this.loadDevices();
     if (this.initialTab() === 'history') this.openHistory();
     else this.tab.set('profile');
   }
