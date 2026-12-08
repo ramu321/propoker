@@ -50,6 +50,10 @@ export class GameService {
       this.profiles.onView(view);
     });
     this.socket.on('room:photos', photos => this.photos.set(photos ?? {}));
+    this.socket.on('room:closed', reason => {
+      this.leave();
+      this.flash(reason || 'This room was closed');
+    });
     this.socket.on('room:error', msg => this.flash(msg));
     // After a network blip, silently re-join with our token and re-establish calls.
     this.socket.on('connect', () => {
@@ -116,6 +120,32 @@ export class GameService {
     return true;
   }
 
+  /** Permanent rooms: set a new PIN (you're already in the room). */
+  async changePin(pin: string): Promise<string | null> {
+    const res = await this.socket.timeout(10000).emitWithAck('room:change-pin', pin).catch(() => null);
+    if (!res) return 'Server not reachable';
+    if (res.ok && this.roomId) this.rememberPin(this.roomId, pin);
+    return res.ok ? null : res.error ?? 'Could not change the PIN';
+  }
+
+  /** Permanent rooms: delete the room for everyone (and its saved history). */
+  async deleteRoom(): Promise<string | null> {
+    const res = await this.socket.timeout(10000).emitWithAck('room:delete').catch(() => null);
+    if (!res) return 'Server not reachable';
+    if (res.ok) {
+      this.leave();
+      this.flash('Room deleted');
+    }
+    return res.ok ? null : res.error ?? 'Could not delete the room';
+  }
+
+  /** Site owner: delete any permanent room with the server's ADMIN_KEY (forgotten PIN). */
+  async ownerDeleteRoom(name: string, adminKey: string): Promise<string | null> {
+    const res = await this.socket.timeout(10000).emitWithAck('owner:delete-room', { name, adminKey }).catch(() => null);
+    if (!res) return 'Server not reachable';
+    return res.ok ? null : res.error ?? 'Could not delete the room';
+  }
+
   /** Saved hands for this table (default: the current session). */
   async history(sessionId?: string): Promise<HistoryResponse | null> {
     const res = await this.socket.timeout(10000).emitWithAck('history:get', { sessionId }).catch(() => null);
@@ -155,7 +185,7 @@ export class GameService {
     return s.named ? `${location.origin}/${encodeURIComponent(s.roomId)}` : `${location.origin}/?room=${s.roomId}`;
   }
 
-  private flash(msg: string): void {
+  flash(msg: string): void {
     this.error.set(msg);
     setTimeout(() => this.error() === msg && this.error.set(null), 4000);
   }

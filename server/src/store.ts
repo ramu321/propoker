@@ -30,6 +30,9 @@ export interface Store {
   /** Returns false if the name is already taken. */
   createRoom(room: RoomRecord): Promise<boolean>;
   updateRoomSettings(slug: string, settings: RoomSettings): Promise<void>;
+  updateRoomPin(slug: string, pinHash: string): Promise<void>;
+  /** Delete a permanent room together with all its sessions and saved hands. */
+  deleteRoom(slug: string): Promise<boolean>;
   createSession(s: SessionRecord): Promise<void>;
   endSession(id: string, endedAt: number): Promise<void>;
   saveHand(hand: StoredHand): Promise<void>;
@@ -64,6 +67,27 @@ export class MemoryStore implements Store {
     if (!r) return;
     r.settings = settings;
     await this.persistRooms();
+  }
+
+  async updateRoomPin(slug: string, pinHash: string): Promise<void> {
+    const r = this.rooms.get(slug);
+    if (!r) return;
+    r.pinHash = pinHash;
+    await this.persistRooms();
+  }
+
+  async deleteRoom(slug: string): Promise<boolean> {
+    const existed = this.rooms.delete(slug);
+    for (const [id, s] of this.sessions) {
+      if (s.roomKey === slug) {
+        this.sessions.delete(id);
+        this.hands.delete(id);
+      }
+    }
+    await this.persistRooms();
+    await this.persistSessions();
+    await this.persistAllHands();
+    return existed;
   }
 
   async createSession(s: SessionRecord): Promise<void> {
@@ -102,6 +126,7 @@ export class MemoryStore implements Store {
   protected async persistRooms(): Promise<void> {}
   protected async persistSessions(): Promise<void> {}
   protected async persistHand(_hand: StoredHand): Promise<void> {}
+  protected async persistAllHands(): Promise<void> {}
 }
 
 // -------------------------------------------------------------------- file
@@ -158,6 +183,11 @@ export class FileStore extends MemoryStore {
 
   protected override persistHand(hand: StoredHand): Promise<void> {
     return this.enqueue(() => appendFile(join(this.dir, 'hands.jsonl'), JSON.stringify(hand) + '\n'));
+  }
+
+  protected override persistAllHands(): Promise<void> {
+    const lines = [...this.hands.values()].flat().map(h => JSON.stringify(h) + '\n').join('');
+    return this.enqueue(() => writeFile(join(this.dir, 'hands.jsonl'), lines));
   }
 }
 
@@ -232,6 +262,17 @@ export class PostgresStore implements Store {
 
   async updateRoomSettings(slug: string, settings: RoomSettings): Promise<void> {
     await this.pool.query('update poker_rooms set settings = $2 where slug = $1', [slug, JSON.stringify(settings)]);
+  }
+
+  async updateRoomPin(slug: string, pinHash: string): Promise<void> {
+    await this.pool.query('update poker_rooms set pin_hash = $2 where slug = $1', [slug, pinHash]);
+  }
+
+  async deleteRoom(slug: string): Promise<boolean> {
+    await this.pool.query('delete from poker_hands where room_key = $1', [slug]);
+    await this.pool.query('delete from poker_sessions where room_key = $1', [slug]);
+    const res = await this.pool.query('delete from poker_rooms where slug = $1', [slug]);
+    return (res.rowCount ?? 0) > 0;
   }
 
   async createSession(s: SessionRecord): Promise<void> {

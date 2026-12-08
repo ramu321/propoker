@@ -14,6 +14,7 @@ function makeRoom(turnSeconds = 30) {
     sendState: (sid, v) => views.set(sid, v),
     sendPhotos: (sid, p) => photos.set(sid, p),
     peerLeft: (_r, peer) => left.push(peer),
+    closed: () => {},
   };
   const room = new Room('TEST01', { ...validateSettings({ bigBlind: 20 }), turnSeconds }, transport,
     { nextHandDelayMs: 1, disconnectGraceMs: 50, disconnectedTurnMs: 20 });

@@ -26,6 +26,8 @@ export interface Transport {
   /** Profile photos travel separately from the (frequent) table state to keep updates small. */
   sendPhotos(socketId: string, photos: Record<string, string>): void;
   peerLeft(roomId: string, peerId: string): void;
+  /** Tell one client the room no longer exists. */
+  closed(socketId: string, reason: string): void;
 }
 
 export interface RoomOptions {
@@ -391,6 +393,19 @@ export class Room {
       this.dealHand();
       this.afterEngineChange();
     }, delay);
+  }
+
+  /** Send everyone back to the lobby and stop all timers (room deleted). */
+  close(reason: string): void {
+    for (const m of this.members.values()) {
+      clearTimeout(m.dropTimer);
+      if (m.socketId) this.transport.closed(m.socketId, reason);
+    }
+    this.pendingHand = null; // the room's history is being deleted
+    this.store = null;
+    clearTimeout(this.turnTimer);
+    clearTimeout(this.nextHandTimer);
+    this.members.clear();
   }
 
   dispose(): void {

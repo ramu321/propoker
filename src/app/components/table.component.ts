@@ -236,6 +236,15 @@ export const APP_NAME = 'Poker Pros';
                   </button>
                 }
               </div>
+              @if (s.named) {
+                <h3>Permanent room</h3>
+                <div class="pin-row">
+                  <input type="password" inputmode="numeric" maxlength="8" placeholder="New PIN (4–8 digits)" [(ngModel)]="newPin" />
+                  <button class="pause-btn alt small" [disabled]="!validNewPin()" (click)="changePin()">Change PIN</button>
+                </div>
+                @if (roomMsg(); as m) { <p class="muted">{{ m }}</p> }
+                <button class="danger full" (click)="deleteRoom()">Delete this room permanently</button>
+              }
               <h3>Reset chips &amp; restart</h3>
               <p class="muted">Gives every player a fresh stack and returns to the lobby. Use it once everyone has joined, then press <b>Deal the cards</b>.</p>
               <div class="grid">
@@ -393,6 +402,11 @@ export const APP_NAME = 'Poker Pros';
     .t-name { font-size: 11px; font-weight: 700; text-align: center; line-height: 1.2; }
     .t-sub { font-size: 10px; color: #a99fd0; text-align: center; }
     .pause-btn.alt { background: #2c2547; border-color: #3c3360; }
+    .pause-btn.small { width: auto; margin-top: 0; padding: 10px 14px; font-size: 14px; flex-shrink: 0; }
+    .pause-btn:disabled { opacity: .5; cursor: default; }
+    .pin-row { display: flex; gap: 8px; margin-top: 8px; }
+    .pin-row input { flex: 1; min-width: 0; padding: 10px; border-radius: 8px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; font-size: 16px; }
+    .danger.full { width: 100%; margin-top: 10px; }
     .hist-link { background: #2c2547; border: 1px solid #3c3360; color: #fff; border-radius: 8px; padding: 8px; font-weight: 700; cursor: pointer; margin-bottom: 6px; }
     .pause-btn { width: 100%; margin-top: 8px; padding: 12px; border-radius: 10px; border: 1px solid #f59e0b; background: #78350f; color: #fff; font-weight: 800; font-size: 15px; cursor: pointer; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
@@ -437,6 +451,8 @@ export class TableComponent {
   sound = inject(SoundService);
   profiles = inject(ProfileService);
   draft = '';
+  newPin = '';
+  roomMsg = signal<string | null>(null);
   adminSb = 1;
   adminBb = 2;
   adminBuyIn = 200;
@@ -599,6 +615,23 @@ export class TableComponent {
     this.adminBb = s.bigBlind;
     this.adminBuyIn = s.startingChips;
     this.adminOpen.set(true);
+  }
+
+  validNewPin(): boolean {
+    return /^\d{4,8}$/.test(this.newPin);
+  }
+
+  async changePin(): Promise<void> {
+    const err = await this.game.changePin(this.newPin);
+    this.roomMsg.set(err ?? 'PIN changed — share the new PIN with your friends.');
+    if (!err) this.newPin = '';
+  }
+
+  async deleteRoom(): Promise<void> {
+    const name = this.game.state()?.roomId ?? 'this room';
+    if (!confirm(`Delete "${name}" for everyone, including all saved hands? This can't be undone.`)) return;
+    const err = await this.game.deleteRoom();
+    if (err) this.roomMsg.set(err);
   }
 
   confirmReset(): void {

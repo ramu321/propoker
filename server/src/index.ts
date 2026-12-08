@@ -77,6 +77,7 @@ const transport: Transport = {
   sendState: (socketId, view) => io.to(socketId).emit('room:state', view),
   sendPhotos: (socketId, photos) => io.to(socketId).emit('room:photos', photos),
   peerLeft: (roomKey, peerId) => io.to(roomKey).emit('rtc:peer-left', peerId),
+  closed: (socketId, reason) => io.to(socketId).emit('room:closed', reason),
 };
 
 let manager: RoomManager;
@@ -173,6 +174,36 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
   socket.on('chat:send', text => room && memberId && room.sendChat(memberId, String(text ?? '')));
   socket.on('media:state', state => room && memberId && room.setMedia(memberId, state));
 
+  socket.on('room:change-pin', async (pin, ack) => {
+    if (typeof ack !== 'function') return;
+    if (!room || !memberId) return ack({ ok: false, error: 'Not in a room' });
+    const res = await manager.changePin(room, String(pin ?? ''));
+    if (res.ok) room.engine.addLog(`${room.members.get(memberId)?.name ?? 'Someone'} changed the room PIN`);
+    if (res.ok) room.broadcast();
+    ack(res.ok ? { ok: true } : { ok: false, error: res.error });
+  });
+
+  socket.on('room:delete', async ack => {
+    if (typeof ack !== 'function') return;
+    if (!room || !memberId) return ack({ ok: false, error: 'Not in a room' });
+    if (!room.named) return ack({ ok: false, error: 'Only permanent rooms can be deleted' });
+    const by = room.members.get(memberId)?.name ?? 'A player';
+    const key = room.key;
+    room = memberId = null;
+    await manager.deleteNamed(key, `${by} deleted this room`);
+    ack({ ok: true });
+  });
+
+  socket.on('owner:delete-room', async (req, ack) => {
+    if (typeof ack !== 'function') return;
+    try {
+      ack(await manager.ownerDelete(String(req?.name ?? ''), String(req?.adminKey ?? ''), clientKey(socket)));
+    } catch (err) {
+      console.error('owner:delete-room failed', err);
+      ack({ ok: false, error: 'Could not delete the room' });
+    }
+  });
+
   socket.on('history:get', async (req, ack) => {
     if (typeof ack !== 'function') return;
     if (!room || !memberId) return ack({ error: 'Not in a room' });
@@ -200,7 +231,8 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
 
 async function main(): Promise<void> {
   const store = await createStore();
-  manager = new RoomManager(store, transport);
+  manager = new RoomManager(store, transport, undefined, process.env.ADMIN_KEY ?? '');
+  if (!process.env.ADMIN_KEY) console.log('♠ Owner tools off — set ADMIN_KEY to delete rooms whose PIN was forgotten');
   console.log(`♠ Storage: ${store.kind === 'postgres' ? 'Postgres (DATABASE_URL)' : `${store.kind} — set DATABASE_URL to keep rooms and hands across restarts`}`);
   // Drop idle rooms from memory (permanent rooms come back from storage on the next visit).
   setInterval(() => manager.cleanup(ROOM_IDLE_MS), 60_000).unref();

@@ -19,5 +19,8 @@ services:
       # in the Render dashboard (Environment → DATABASE_URL). Without it, data is lost on restart.
       - key: DATABASE_URL
         sync: false
+      # Site owner secret: lets you delete any permanent room (e.g. a forgotten PIN) from the start screen.
+      - key: ADMIN_KEY
+        sync: false
       # Optional — add these in the Render dashboard if friends can't see video on some networks:
       # TURN_URL, TURN_USERNAME, TURN_PASSWORD

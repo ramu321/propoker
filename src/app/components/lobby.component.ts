@@ -62,6 +62,24 @@ import { AVATARS, ProfileComponent } from './profile.component';
               </label>
             </div>
             <div class="hint">{{ roomName.trim() ? 'Link: ' + origin + '/' + roomName.trim() : 'Letters, numbers, - and _ (3–24)' }} · share the PIN only with friends</div>
+            <button type="button" class="link small" (click)="reclaimOpen = !reclaimOpen">Name taken and nobody remembers the PIN?</button>
+            @if (reclaimOpen) {
+              <div class="reclaim">
+                <p>The site owner can delete that room with the server's <b>admin key</b> (ADMIN_KEY on Render). Its saved history is deleted too. Then create it again with a new PIN.</p>
+                <div class="row">
+                  <label>Room to delete
+                    <input [(ngModel)]="reclaimName" maxlength="24" placeholder="AllInAmigos" autocapitalize="off" autocomplete="off" />
+                  </label>
+                  <label>Admin key
+                    <input [(ngModel)]="adminKey" type="password" autocomplete="off" />
+                  </label>
+                </div>
+                <button type="button" class="danger" [disabled]="reclaimBusy() || !reclaimName.trim() || !adminKey" (click)="reclaim()">
+                  {{ reclaimBusy() ? 'Deleting…' : 'Delete room & free the name' }}
+                </button>
+                @if (reclaimMsg(); as m) { <div class="muted">{{ m }}</div> }
+              </div>
+            }
           }
           <div class="row">
             <label>Blinds (SB / BB)
@@ -126,6 +144,11 @@ import { AVATARS, ProfileComponent } from './profile.component';
     .me-photo img { width: 100%; height: 100%; object-fit: cover; }
     .me-photo i { position: absolute; bottom: 0; right: 0; left: 0; background: rgba(0,0,0,.55); color: #fff; font-size: 11px; font-style: normal; }
     .me-links { display: flex; gap: 14px; flex-wrap: wrap; }
+    .link.small { font-size: 12px; align-self: flex-start; }
+    .reclaim { display: flex; flex-direction: column; gap: 10px; background: #0e0b1a; border: 1px solid #7f1d1d; border-radius: 10px; padding: 12px; }
+    .reclaim p { margin: 0; text-align: left; font-size: 12px; color: #cfc6f5; }
+    .danger { background: #b91c1c; color: #fff; border: 0; border-radius: 8px; padding: 10px; font-weight: 800; cursor: pointer; }
+    .danger:disabled { opacity: .5; cursor: default; }
     .link { background: none; border: 0; color: #c4b5fd; font-size: 13px; cursor: pointer; padding: 0; text-decoration: underline; }
     .avatars { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
     .avatars button { font-size: 22px; padding: 4px; border-radius: 8px; border: 2px solid transparent; background: #0e0b1a; cursor: pointer; }
@@ -164,6 +187,27 @@ export class LobbyComponent {
   permanent = false;
   roomName = '';
   newPin = '';
+  reclaimOpen = false;
+  reclaimName = '';
+  adminKey = '';
+  reclaimBusy = signal(false);
+  reclaimMsg = signal<string | null>(null);
+
+  async reclaim(): Promise<void> {
+    const name = this.reclaimName.trim();
+    if (!confirm(`Delete the permanent room "${name}" and all its saved hands? This can't be undone.`)) return;
+    this.reclaimBusy.set(true);
+    const err = await this.game.ownerDeleteRoom(name, this.adminKey);
+    this.reclaimBusy.set(false);
+    if (err) {
+      this.reclaimMsg.set(err);
+      return;
+    }
+    this.reclaimMsg.set(`"${name}" was deleted — you can create it now.`);
+    this.roomName = name;
+    this.adminKey = '';
+  }
+
   /** Opened via a permanent room link like /AllInAmigos. */
   private fromPath = false;
 
@@ -231,7 +275,10 @@ export class LobbyComponent {
           { smallBlind: sb, bigBlind: bb, startingChips, turnSeconds: this.turnSeconds, theme: 'auto' },
           this.permanent ? { roomName: this.roomName.trim(), pin: this.newPin } : undefined,
         );
-    if (!ok) this.media.stop();
+    if (!ok) {
+      this.media.stop();
+      if (this.permanent && /taken/.test(this.game.error() ?? '')) this.reclaimName = this.roomName.trim();
+    }
     this.busy.set(false);
   }
 }

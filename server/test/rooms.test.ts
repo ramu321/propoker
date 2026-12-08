@@ -10,11 +10,15 @@ import { FileStore } from '../src/store';
 
 const timing = { nextHandDelayMs: 1, disconnectGraceMs: 50, disconnectedTurnMs: 20 };
 
-function setup(dir: string) {
+function setup(dir: string, adminKey = '') {
   const views = new Map<string, TableView>();
-  const transport: Transport = { sendState: (s, v) => views.set(s, v), sendPhotos: () => {}, peerLeft: () => {} };
+  const closed: [string, string][] = [];
+  const transport: Transport = {
+    sendState: (s, v) => views.set(s, v), sendPhotos: () => {}, peerLeft: () => {},
+    closed: (s, r) => closed.push([s, r]),
+  };
   const store = new FileStore(dir);
-  return { store, views, manager: new RoomManager(store, transport, timing) };
+  return { store, views, closed, manager: new RoomManager(store, transport, timing, adminKey) };
 }
 
 async function main() {
@@ -145,6 +149,37 @@ async function main() {
     assert.equal(oldSessions.sessions.length, 2, 'sessions survive restart');
     revived.room.dispose();
     console.log('✓ permanent room, settings and history survive a restart');
+
+    // ---- change PIN from inside the room
+    assert.equal((await b.manager.changePin(revived.room, '12')).ok, false);
+    assert.ok((await b.manager.changePin(revived.room, '777777')).ok);
+    assert.ok(!(await b.manager.open('AllInAmigos', { pin: '2468', clientKey: 'ipQ' })).ok, 'old PIN rejected');
+    assert.ok((await b.manager.open('AllInAmigos', { pin: '777777', clientKey: 'ipQ' })).ok, 'new PIN works');
+    console.log('✓ change PIN');
+
+    // ---- forgotten PIN: site owner deletes the room with ADMIN_KEY, then the name is free again
+    const c = setup(dir, 'owner-secret-123');
+    await c.store.init();
+    const live = await c.manager.open('AllInAmigos', { pin: '777777', clientKey: 'ipR' });
+    assert.ok(live.ok);
+    live.room.join('sDan', 'Dan', '');
+    assert.equal((await c.manager.ownerDelete('AllInAmigos', 'wrong', 'ipR')).error, 'Wrong admin key');
+    for (let i = 0; i < 5; i++) await c.manager.ownerDelete('AllInAmigos', 'nope', 'ipS');
+    assert.match((await c.manager.ownerDelete('AllInAmigos', 'owner-secret-123', 'ipS')).error!, /Too many/, 'owner key lockout');
+    assert.deepEqual(await c.manager.ownerDelete('AllInAmigos', 'owner-secret-123', 'ipR'), { ok: true });
+    assert.deepEqual(c.closed, [['sDan', 'This room was deleted by the site owner']], 'players inside are sent to the lobby');
+    assert.equal(await c.store.getRoom('allinamigos'), null);
+    assert.equal((await c.store.listSessions('allinamigos', 10)).length, 0, 'history deleted too');
+    const recreated = await c.manager.createNamed('AllInAmigos', '1357', {});
+    assert.ok(recreated.ok, 'name can be created again');
+    assert.ok((await c.manager.open('allinamigos', { pin: '1357', clientKey: 'ipT' })).ok);
+    assert.equal((await setup(dir).manager.ownerDelete('x', 'y', 'z')).ok, false, 'no ADMIN_KEY = owner tools off');
+    console.log('✓ owner deletes a room with a forgotten PIN; name reusable');
+
+    // ---- members can delete their own permanent room
+    assert.ok(await c.manager.deleteNamed('allinamigos', 'Ravi deleted this room'));
+    assert.equal(await c.store.getRoom('allinamigos'), null);
+    console.log('✓ member deletes room');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

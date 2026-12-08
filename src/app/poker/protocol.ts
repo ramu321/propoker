@@ -191,6 +191,12 @@ export interface ClientEvents {
   /** Anyone: change the table theme for everyone ("auto" or a theme id). */
   'admin:theme': (theme: string) => void;
   'profile:update': (profile: ProfileUpdate) => void;
+  /** Members of a permanent room: set a new PIN. */
+  'room:change-pin': (pin: string, ack: (res: { ok: boolean; error?: string }) => void) => void;
+  /** Members of a permanent room: delete it (everyone is sent back to the lobby). */
+  'room:delete': (ack: (res: { ok: boolean; error?: string }) => void) => void;
+  /** Site owner (ADMIN_KEY): delete any permanent room, e.g. when its PIN was forgotten. */
+  'owner:delete-room': (req: { name: string; adminKey: string }, ack: (res: { ok: boolean; error?: string }) => void) => void;
   /** Saved hands for a session of this room (default: the current session). */
   'history:get': (req: { sessionId?: string }, ack: (res: HistoryResponse | { error: string }) => void) => void;
   'chat:send': (text: string) => void;
@@ -206,4 +212,6 @@ export interface ServerEvents {
   'room:error': (message: string) => void;
   'rtc:signal': (signal: RtcSignal) => void;
   'rtc:peer-left': (peerId: string) => void;
+  /** The room was deleted; go back to the lobby. */
+  'room:closed': (reason: string) => void;
 }

@@ -62,7 +62,57 @@ export class RoomManager {
     private store: Store,
     private transport: Transport,
     private timing?: RoomTiming,
+    /** Site owner secret (ADMIN_KEY env var). Empty = owner tools disabled. */
+    private adminKey: string = '',
   ) {}
+
+  /** New PIN for a permanent room (by someone already in it). */
+  async changePin(room: Room, pin: string): Promise<OpenResult> {
+    if (!room.named) return { ok: false, error: 'Only permanent rooms have a PIN' };
+    if (!validPin(pin)) return { ok: false, error: PIN_RULE };
+    const hash = await hashPin(pin);
+    await this.store.updateRoomPin(room.key, hash);
+    this.pinHashes.set(room.key, hash);
+    return { ok: true, room };
+  }
+
+  /** Delete a permanent room everywhere: close it for anyone inside, remove it and its history. */
+  async deleteNamed(key: string, reason: string): Promise<boolean> {
+    const live = this.rooms.get(key);
+    if (live) {
+      live.close(reason);
+      this.rooms.delete(key);
+    }
+    this.pinHashes.delete(key);
+    const existed = await this.store.deleteRoom(key);
+    return existed || !!live;
+  }
+
+  /**
+   * Site owner: delete any permanent room using ADMIN_KEY (for forgotten PINs).
+   * Wrong keys count toward the same lockout as wrong PINs.
+   */
+  async ownerDelete(name: string, key: string, clientKey: string): Promise<{ ok: boolean; error?: string }> {
+    if (!this.adminKey) return { ok: false, error: 'Owner tools are off — set ADMIN_KEY on the server to enable them' };
+    const lockKey = `${clientKey}|owner`;
+    const fail = this.failures.get(lockKey);
+    if (fail?.until && fail.until > Date.now()) {
+      return { ok: false, error: `Too many wrong keys — try again in ${Math.ceil((fail.until - Date.now()) / 1000)}s` };
+    }
+    const a = Buffer.from(String(key ?? ''));
+    const b = Buffer.from(this.adminKey);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      const lockExpired = !!fail?.until && fail.until <= Date.now();
+      const count = (fail && !lockExpired ? fail.count : 0) + 1;
+      this.failures.set(lockKey, { count, until: count >= MAX_PIN_FAILURES ? Date.now() + LOCKOUT_MS : 0 });
+      return { ok: false, error: 'Wrong admin key' };
+    }
+    this.failures.delete(lockKey);
+    const slug = roomNameKey(name);
+    if (!slug) return { ok: false, error: NAME_RULE };
+    const deleted = await this.deleteNamed(slug, 'This room was deleted by the site owner');
+    return deleted ? { ok: true } : { ok: false, error: `No permanent room called "${name.trim()}"` };
+  }
 
   /** Quick table with a random code (no PIN). */
   createQuick(settings: Partial<RoomSettings> | undefined): Room {

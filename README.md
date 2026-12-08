@@ -63,6 +63,11 @@ can join. Players who already entered the PIN reconnect automatically.
 - The room (name, PIN, blinds, buy-in) is kept in the database. If the free server sleeps or
   redeploys, the room comes back on the next visit. A table that was mid-game starts a fresh session.
 - Quick tables with a random code still work and need no PIN.
+- **Inside a permanent room**, Admin → *Permanent room* lets players change the PIN or delete the room
+  (everyone is sent back to the start screen, and the room's saved hands are deleted).
+- **Forgotten PIN?** Set a secret `ADMIN_KEY` in Render → Environment. On the start screen choose
+  *Create a table → Permanent room → "Name taken and nobody remembers the PIN?"*, enter the room
+  name and the admin key to delete it, then create it again. Five wrong keys lock that device out for a minute.
 
 ## Hand history (saved on the server)
 
