@@ -23,6 +23,7 @@ export interface EngineSnapshot {
   deck: Card[];
   leaving: string[];
   aggression: number;
+  runOutFrom?: number;
 }
 
 /**
@@ -43,6 +44,12 @@ export class PokerEngine {
   winners: Winner[] = [];
   handNumber = 0;
   log: LogEntry[] = [];
+  /**
+   * When everyone folds, the rest of the board is still dealt so the table can see what would
+   * have come. This is how many cards were really out when the hand was won (-1 = normal hand).
+   * It never changes who won.
+   */
+  runOutFrom = -1;
 
   private deck = new Deck();
   private logId = 0;
@@ -75,6 +82,7 @@ export class PokerEngine {
       deck: this.deck.snapshot(),
       leaving: [...this.leaving],
       aggression: this.aggression,
+      runOutFrom: this.runOutFrom,
     });
   }
 
@@ -98,6 +106,7 @@ export class PokerEngine {
     e.deck.restore(s.deck);
     e.leaving = new Set(s.leaving);
     e.aggression = s.aggression;
+    e.runOutFrom = s.runOutFrom ?? -1;
     return e;
   }
 
@@ -177,7 +186,8 @@ export class PokerEngine {
     this.currentBet = 0;
     this.minRaise = config.bigBlind;
     this.handNumber = 0;
-    this.addLog(`— Table reset: everyone has ${config.startingChips}, blinds ${config.smallBlind}/${config.bigBlind} —`);
+    this.runOutFrom = -1;
+    this.addLog(`— Table reset: everyone has $${config.startingChips}, blinds $${config.smallBlind}/$${config.bigBlind} —`);
   }
 
   rebuy(id: string): void {
@@ -185,7 +195,7 @@ export class PokerEngine {
     if (p && p.chips === 0 && !this.isHandInProgress) {
       p.chips = this.config.startingChips;
       p.sittingOut = false;
-      this.addLog(`${p.name} rebuys for ${p.chips}`);
+      this.addLog(`${p.name} rebuys for $${p.chips}`);
     }
   }
 
@@ -239,6 +249,7 @@ export class PokerEngine {
     this.board = [];
     this.pots = [];
     this.winners = [];
+    this.runOutFrom = -1;
     this.deck.reset();
     this.addLog(`— Hand #${this.handNumber} —`, 'deal');
     this.aggression = 1;
@@ -276,8 +287,8 @@ export class PokerEngine {
 
   private postBlind(p: Player, amount: number, label: string): void {
     const paid = this.commit(p, amount);
-    p.lastAction = `${label} ${paid}`;
-    this.addLog(`${p.name} posts ${label} ${paid}`, 'blind', p.id);
+    p.lastAction = `${label} $${paid}`;
+    this.addLog(`${p.name} posts ${label} $${paid}`, 'blind', p.id);
   }
 
   private commit(p: Player, amount: number): number {
@@ -331,8 +342,8 @@ export class PokerEngine {
       case 'call': {
         if (!legal.canCall) throw new Error('Nothing to call');
         const paid = this.commit(p, legal.callAmount);
-        p.lastAction = p.allIn ? `All-in ${p.bet}` : `Call ${paid}`;
-        this.addLog(`${p.name} ${p.allIn ? 'calls all-in' : 'calls'} ${paid}`, p.allIn ? 'allin' : 'call', p.id);
+        p.lastAction = p.allIn ? `All-in $${p.bet}` : `Call $${paid}`;
+        this.addLog(`${p.name} ${p.allIn ? 'calls all-in' : 'calls'} $${paid}`, p.allIn ? 'allin' : 'call', p.id);
         break;
       }
 
@@ -366,9 +377,9 @@ export class PokerEngine {
         this.aggression = wasBet ? 1 : this.aggression + 1;
         const kind: EventKind = p.allIn ? 'allin' : wasBet ? 'bet' : this.aggression >= 3 ? 'reraise' : 'raise';
         const verb = { allin: 'All-in', bet: 'Bet', raise: 'Raise', reraise: 'Re-raise' }[kind as 'allin'];
-        p.lastAction = `${verb} ${target}`;
+        p.lastAction = `${verb} $${target}`;
         const text = { allin: 'goes all-in', bet: 'bets', raise: 'raises to', reraise: 're-raises to' }[kind as 'allin'];
-        this.addLog(`${p.name} ${text} ${target}`, kind, p.id);
+        this.addLog(`${p.name} ${text} $${target}`, kind, p.id);
         break;
       }
     }
@@ -440,7 +451,17 @@ export class PokerEngine {
     winner.chips += amount;
     this.winners = [{ playerId: winner.id, amount, handName: '', bestCards: [] }];
     this.pots = [{ amount, eligible: [winner.id] }];
-    this.addLog(`${winner.name} wins ${amount}`, 'win', winner.id);
+    this.addLog(`${winner.name} wins $${amount}`, 'win', winner.id);
+    // Everyone else folded: show the rest of the board anyway (for interest only).
+    if (this.board.length < 5) {
+      this.runOutFrom = this.board.length;
+      while (this.board.length < 5) {
+        this.deck.deal(); // burn, like a real dealer: before the flop, the turn and the river
+        const count = this.board.length === 0 ? 3 : 1;
+        for (let i = 0; i < count; i++) this.board.push(this.deck.deal());
+      }
+      this.addLog(`Rest of the board: ${this.board.slice(this.runOutFrom).map(cardToString).join(' ')}`, 'info');
+    }
     this.finishHand();
   }
 
@@ -477,7 +498,7 @@ export class PokerEngine {
     }
     this.winners = [...totals.values()];
     for (const w of this.winners) {
-      this.addLog(`${this.find(w.playerId)!.name} wins ${w.amount} with ${w.handName}`, 'win', w.playerId);
+      this.addLog(`${this.find(w.playerId)!.name} wins $${w.amount} with ${w.handName}`, 'win', w.playerId);
     }
     this.finishHand();
   }
@@ -512,6 +533,16 @@ export class PokerEngine {
     this.street = 'showdown';
     this.currentIndex = -1;
     for (const p of this.players) p.bet = 0;
+    // People who left during the hand are gone now (not left sitting there greyed out).
+    if (this.leaving.size) {
+      this.mutateSeating(() => (this.players = this.players.filter(p => !this.leaving.has(p.id))));
+      this.leaving.clear();
+    }
+  }
+
+  /** Seats taken (not counting people who left during the current hand). */
+  get seatedCount(): number {
+    return this.players.filter(p => !this.leaving.has(p.id)).length;
   }
 
   // -------------------------------------------------------------- helpers
@@ -537,7 +568,7 @@ export class PokerEngine {
   }
 
   addLog(text: string, kind: EventKind = 'info', playerId?: string): void {
-    this.log.push({ id: ++this.logId, text, kind, playerId });
+    this.log.push({ id: ++this.logId, text, kind, playerId, at: Date.now() });
     if (this.log.length > 200) this.log.shift();
   }
 }

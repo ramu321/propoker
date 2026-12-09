@@ -11,6 +11,9 @@ import { IconComponent } from './icon.component';
   imports: [CardComponent, VideoTileComponent, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    @if (isWinner()) {
+      <div class="trophy">🏆 {{ winnerAmount() ? '+$' + winnerAmount()!.toLocaleString() : 'WINNER' }}{{ winnerHandName() ? ' · ' + winnerHandName() : '' }}</div>
+    }
     <div class="seat" [class.turn]="isTurn()" [class.folded]="player().folded && handActive()"
          [class.out]="player().sittingOut" [class.winner]="isWinner()" [class.me]="isMe()"
          [class.offline]="!player().connected" [class.cards-left]="cardsLeft() && !isMe()">
@@ -45,8 +48,8 @@ import { IconComponent } from './icon.component';
       @if (player().lastAction) {
         <div class="action" [class.fold]="player().lastAction === 'Fold'">{{ player().lastAction }}</div>
       }
-      @if (winnerHandName()) {
-        <div class="hand-name">{{ winnerHandName() }}</div>
+      @if (isWinner()) {
+        <!-- the trophy above the seat names the hand -->
       } @else if (helperText()) {
         <div class="helper" title="Your current best hand">💡 {{ helperText() }}</div>
       }
@@ -66,7 +69,22 @@ import { IconComponent } from './icon.component';
     .tile.has-video app-video-tile { border-radius: calc(var(--sw) * .11); overflow: hidden; }
     .me .tile { --sw: calc(var(--seat-w, 110px) * 1.2); }
     .turn .tile { border-color: #ffd54a; box-shadow: 0 0 16px rgba(255,213,74,.7); }
-    .winner .tile { border-color: #4ade80; box-shadow: 0 0 22px rgba(74,222,128,.9); }
+    .winner .tile { border: 3px solid #ffd54a; animation: win-glow 1.1s ease-in-out infinite alternate; }
+    .seat.winner { transform: scale(1.08); z-index: 3; opacity: 1 !important; }
+    .seat { transition: opacity .3s, transform .3s; }
+    .winner .plate { border-color: #ffd54a; background: linear-gradient(135deg, #5a3d00, #2b1d00); }
+    .winner .chips { color: #fff3b0; }
+    @keyframes win-glow {
+      from { box-shadow: 0 0 10px rgba(255,213,74,.6), 0 0 0 0 rgba(255,213,74,.5); }
+      to { box-shadow: 0 0 34px rgba(255,213,74,1), 0 0 0 8px rgba(255,213,74,.18); }
+    }
+    .trophy {
+      position: absolute; left: 50%; top: 0; transform: translate(-50%, -135%); z-index: 4; white-space: nowrap;
+      background: linear-gradient(135deg, #ffe27a, #f5b70a); color: #3b2500; font: 900 clamp(11px, calc(var(--seat-w, 110px) * .12), 16px) system-ui;
+      padding: 3px 12px; border-radius: 999px; box-shadow: 0 4px 14px rgba(0,0,0,.5), 0 0 16px rgba(255,213,74,.7); animation: trophy-pop .5s ease-out;
+    }
+    @keyframes trophy-pop { from { transform: translate(-50%, -100%) scale(.4); opacity: 0; } to { transform: translate(-50%, -135%) scale(1); opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .winner .tile, .trophy { animation: none; } }
     .photo { width: 100%; height: 100%; object-fit: cover; border-radius: calc(var(--sw) * .11); }
     .avatar { font-size: calc(var(--sw) * .38); }
     .status { position: absolute; top: 4px; left: 4px; z-index: 2; }
@@ -118,6 +136,8 @@ export class SeatComponent {
   turnFraction = input<number | null>(null);
   winnerCards = input<Card[] | null>(null);
   winnerHandName = input<string | null>(null);
+  /** What the winner took from the pot. */
+  winnerAmount = input<number | null>(null);
   /** Hand helper text for your own seat, e.g. "Two Pair · Kings and 7s". */
   helperText = input<string | null>(null);
 

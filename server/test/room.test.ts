@@ -110,7 +110,7 @@ async function main() {
 
   // ---- defaults & typed buy-in
   {
-    assert.deepEqual(validateSettings({}), { bigBlind: 2, smallBlind: 1, startingChips: 1000, turnSeconds: 30, theme: 'auto' });
+    assert.deepEqual(validateSettings({}), { bigBlind: 2, smallBlind: 1, startingChips: 1000, turnSeconds: 30, theme: 'auto', handDelaySeconds: 5 });
     assert.equal(validateSettings({ bigBlind: 2, startingChips: 750 }).startingChips, 750);
     assert.equal(validateSettings({ bigBlind: 2, startingChips: 5 }).startingChips, 20, 'min 10 BB');
     console.log('✓ $1/$2 defaults, custom buy-in');
@@ -207,11 +207,16 @@ async function main() {
   {
     const { room } = makeRoom();
     for (let i = 0; i < 10; i++) assert.ok(room.join('s' + i, 'P' + i, ''));
-    assert.equal(room.join('s10', 'Late', ''), null);
+    const late = room.join('s10', 'Late', '')!;
+    assert.ok(late, 'an 11th person can still come in');
+    assert.equal(room.engine.players.length, 10, '…but only 10 sit down');
+    assert.ok(!room.engine.find(late.id));
     room.start([...room.members.keys()][3]);
     assert.equal(room.engine.players.filter(p => p.holeCards.length === 2).length, 10, '10 players dealt');
+    for (let i = 11; i < 30; i++) assert.ok(room.join('s' + i, 'W' + i, ''));
+    assert.equal(room.join('s30', 'TooMany', ''), null, '30 people max');
     room.dispose();
-    console.log('✓ 10-seat limit');
+    console.log('✓ 10 seats, extra people watch (30 max)');
   }
 
   // ---- turn timer auto-acts

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { GameService } from '../poker/game.service';
 import { IconComponent } from './icon.component';
@@ -57,10 +57,12 @@ import { IconComponent } from './icon.component';
           </div>
         </div>
       </div>
+    } @else if (watchingPlace()) {
+      <div class="bar waiting">👀 You're watching — #{{ watchingPlace() }} in line for a seat. You'll sit down automatically when one opens.</div>
     } @else if (showState()) {
       <div class="bar waiting show-bar">
         @if (showState() === 'can') {
-          <span>Hand over.</span>
+          <span>Hand over.{{ nextIn() !== null ? ' Next hand in ' + nextIn() + 's' : '' }}</span>
           <button class="show-btn" (click)="game.showCards()"><app-icon name="eye" /> Show my cards</button>
         } @else {
           <span class="shown"><app-icon name="check" /> Your cards are shown to the table</span>
@@ -70,8 +72,10 @@ import { IconComponent } from './icon.component';
       <div class="bar waiting">⏸ Game paused — anyone can resume</div>
     } @else if (waiting()) {
       <div class="bar waiting">Waiting for <b>{{ waiting() }}</b>…</div>
+    } @else if (nextIn() !== null) {
+      <div class="bar waiting">Next hand in <b>{{ nextIn() }}s</b></div>
     } @else {
-      <div class="bar waiting">Next hand coming up…</div>
+      <div class="bar waiting">Waiting for players…</div>
     }
   `,
   styles: [`
@@ -147,6 +151,8 @@ export class ActionBarComponent {
   });
 
   constructor() {
+    const tick = setInterval(() => this.now.set(Date.now()), 250);
+    inject(DestroyRef).onDestroy(() => clearInterval(tick));
     // Pre-fill the minimum raise only when a new decision starts — not on every broadcast (chat, media…).
     let lastKey = '';
     effect(() => {
@@ -159,6 +165,19 @@ export class ActionBarComponent {
   }
 
   bigBlind = computed(() => this.game.state()?.settings.bigBlind ?? 2);
+
+  /** Ticks so the next-hand countdown updates. */
+  private now = signal(Date.now());
+  nextIn = computed(() => {
+    const s = this.game.state();
+    if (!s || s.nextHandInMs === null || s.paused) return null;
+    return Math.max(0, Math.ceil((s.nextHandInMs - (this.now() - this.game.receivedAt())) / 1000));
+  });
+  /** Your place in line when all seats are taken (0 = you have a seat). */
+  watchingPlace = computed(() => {
+    const s = this.game.state();
+    return s ? s.spectators.findIndex(w => w.id === s.youId) + 1 : 0;
+  });
 
   /** The amount that will actually be sent (typed values are kept inside the allowed range). */
   clamped = computed(() => {
@@ -182,7 +201,7 @@ export class ActionBarComponent {
     if (!s || !me || s.phase !== 'playing' || s.street !== 'showdown' || s.paused) return null;
     if (me.holeCards.length !== 2) return null;
     if (s.shownIds.includes(me.id)) return 'done';
-    const alreadyVisible = s.board.length === 5 && !me.folded;
+    const alreadyVisible = s.board.length === 5 && !me.folded && s.runOutFrom < 0;
     return alreadyVisible ? null : 'can';
   });
 

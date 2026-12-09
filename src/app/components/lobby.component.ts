@@ -496,7 +496,7 @@ export class LobbyComponent {
       ? await this.game.join(this.code, this.name.trim(), this.avatar, false, this.pin.trim() || undefined)
       : await this.game.createRoom(
           this.name.trim(), this.avatar,
-          { smallBlind: sb, bigBlind: bb, startingChips, turnSeconds: this.turnSeconds, theme: 'auto' },
+          { smallBlind: sb, bigBlind: bb, startingChips, turnSeconds: this.turnSeconds, theme: 'auto', handDelaySeconds: 5 },
           this.permanent ? { roomName: this.roomName.trim(), pin: this.newPin } : undefined,
         );
     if (!ok) {

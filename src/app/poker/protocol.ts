@@ -12,6 +12,29 @@ export interface RoomSettings {
   turnSeconds: number;
   /** Table theme id (see themes.ts), or "auto" to follow holidays. */
   theme: string;
+  /** Pause between hands (seconds), so everyone can see how the last hand ended. */
+  handDelaySeconds: number;
+}
+
+/** Someone at the table without a seat (the 10 seats are taken): watches, chats, shows video. */
+export interface Spectator {
+  id: string;
+  name: string;
+  avatar: string;
+  connected: boolean;
+  mic: boolean;
+  cam: boolean;
+}
+
+/** One player's money for the current session (what they bought in for vs. what they have). */
+export interface LedgerRow {
+  name: string;
+  /** Everything put in this session: first buy-in plus rebuys. */
+  buyIn: number;
+  /** Chips now (or what they left with). */
+  chips: number;
+  /** Still at the table. */
+  present: boolean;
 }
 
 export interface ChatMessage {
@@ -67,6 +90,14 @@ export interface TableView {
   turnRemainingMs: number | null;
   /** Your legal actions, when it is your turn. */
   legal: LegalActions | null;
+  /** Milliseconds until the next hand is dealt (null when no deal is scheduled). */
+  nextHandInMs: number | null;
+  /** When everyone folded, board cards from this index on were dealt only to show (-1 otherwise). */
+  runOutFrom: number;
+  /** People waiting for a seat, in line order. */
+  spectators: Spectator[];
+  /** Buy-ins and current balances this session. */
+  ledger: LedgerRow[];
 }
 
 export interface JoinRequest {
@@ -227,6 +258,8 @@ export interface ClientEvents {
   'admin:pause': (paused: boolean) => void;
   /** Anyone: change the table theme for everyone ("auto" or a theme id). */
   'admin:theme': (theme: string) => void;
+  /** Anyone: change timing without resetting (seconds between hands, seconds to act). */
+  'admin:timing': (timing: { handDelaySeconds?: number; turnSeconds?: number }) => void;
   'profile:update': (profile: ProfileUpdate) => void;
   /** Members of a permanent room: set a new PIN. */
   'room:change-pin': (pin: string, ack: (res: { ok: boolean; error?: string }) => void) => void;

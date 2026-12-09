@@ -76,4 +76,6 @@ export interface LogEntry {
   text: string;
   kind?: EventKind;
   playerId?: string;
+  /** When it happened (ms). */
+  at?: number;
 }

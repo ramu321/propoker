@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
 import { Server, Socket } from 'socket.io';
 import { ClientEvents, JoinResponse, ServerEvents } from '../../src/app/poker/protocol';
-import { MAX_PLAYERS, Room, Transport, sanitizeName } from './room';
+import { MAX_MEMBERS, Room, Transport, sanitizeName } from './room';
 import { RoomManager } from './rooms';
 import { Store, UserRecord, createStore } from './store';
 import { AuthService, deviceLabel } from './auth';
@@ -106,7 +106,7 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
     const member = user
       ? r.join(socket.id, user.displayName, user.avatar, token, user.photo, { userId: user.id, chips })
       : r.join(socket.id, name, avatar, token, photo);
-    if (!member) return { ok: false, error: `Table is full (${MAX_PLAYERS} players max)` };
+    if (!member) return { ok: false, error: `This room is full (${MAX_MEMBERS} people max, including those watching)` };
     room = r;
     memberId = member.id;
     socket.join(r.key);
@@ -297,6 +297,15 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
     const err = room && memberId ? room.pause(memberId, !!paused) : 'Not in a room';
     if (err) socket.emit('room:error', err);
   });
+  socket.on('admin:timing', t => {
+    if (!room || !memberId || !t || typeof t !== 'object') return;
+    const err = room.setTiming(memberId, {
+      handDelaySeconds: t.handDelaySeconds === undefined ? undefined : Number(t.handDelaySeconds),
+      turnSeconds: t.turnSeconds === undefined ? undefined : Number(t.turnSeconds),
+    });
+    if (err) socket.emit('room:error', err);
+  });
+
   socket.on('admin:theme', theme => {
     const err = room && memberId ? room.setTheme(memberId, String(theme ?? '')) : 'Not in a room';
     if (err) socket.emit('room:error', err);

@@ -5,20 +5,24 @@ import { cardToString } from '../../src/app/poker/deck';
 import { AUTO_THEME, THEMES, findTheme } from '../../src/app/poker/themes';
 import { EngineSnapshot, PokerEngine } from '../../src/app/poker/poker-engine';
 import {
-  ChatMessage, HistoryResponse, MediaState, ProfileUpdate, PublicPlayer, RoomSettings, StoredHand, TableView,
+  ChatMessage, HistoryResponse, LedgerRow, MediaState, ProfileUpdate, PublicPlayer, RoomSettings, Spectator, StoredHand, TableView,
 } from '../../src/app/poker/protocol';
 import { Store } from './store';
 
+/** Seats at the table. */
 export const MAX_PLAYERS = 10;
+/** People in the room including those watching (everyone is in the video call, so keep it sane). */
+export const MAX_MEMBERS = 30;
 /** Profile photos are sent as small data URLs (the client resizes to ~96px). */
 const MAX_PHOTO_CHARS = 60_000;
 
 export interface RoomTiming {
-  nextHandDelayMs: number;
+  /** Overrides the table's "seconds between hands" setting (tests use a tiny value). */
+  nextHandDelayMs?: number;
   disconnectGraceMs: number;
   disconnectedTurnMs: number;
 }
-const DEFAULT_TIMING: RoomTiming = { nextHandDelayMs: 5000, disconnectGraceMs: 2 * 60_000, disconnectedTurnMs: 5000 };
+const DEFAULT_TIMING: RoomTiming = { disconnectGraceMs: 2 * 60_000, disconnectedTurnMs: 5000 };
 
 /** How the room talks to the outside world (Socket.IO in production, a fake in tests). */
 export interface Transport {
@@ -49,7 +53,8 @@ export interface RoomSnapshot {
   lastSavedHand: number;
   pendingHand: StoredHand | null;
   shown: string[];
-  members: { id: string; userId?: string; token: string; name: string; avatar: string }[];
+  members: { id: string; userId?: string; token: string; name: string; avatar: string; seated?: boolean; pendingChips?: number }[];
+  ledger?: [string, LedgerEntry][];
   engine: EngineSnapshot;
   turnFor: string | null;
   turnRemainingMs: number | null;
@@ -79,8 +84,20 @@ interface HandStart {
   players: { id: string; userId?: string; name: string; seat: number; startChips: number; cards: Card[] }[];
 }
 
+/** Money for one person this session. Guests are matched by name, signed-in players by account. */
+interface LedgerEntry {
+  name: string;
+  buyIn: number;
+  /** Chips they walked away with (null while at the table). Coming back gives them these chips. */
+  leftWith: number | null;
+}
+
 interface Member {
   id: string;
+  /** Has one of the 10 seats (others watch until a seat opens). */
+  seated: boolean;
+  /** Saved chips to sit down with once a seat opens. */
+  pendingChips?: number;
   /** Account id for signed-in players. */
   userId?: string;
   token: string;
@@ -120,6 +137,11 @@ export class Room {
   private frozenTurnMs: number | null = null;
   private turnFor: string | null = null;
   private nextHandTimer?: ReturnType<typeof setTimeout>;
+  private nextHandAt: number | null = null;
+  /** Buy-ins and cash-outs this session, keyed by ledgerKey(). */
+  private ledger = new Map<string, LedgerEntry>();
+  /** Chips of people who left during the current hand (for the saved hand record). */
+  private leftChips = new Map<string, number>();
 
   readonly key: string;
   readonly named: boolean;
@@ -190,16 +212,17 @@ export class Room {
       if (avatar) existing.avatar = sanitizeAvatar(avatar);
       if (photo !== undefined) existing.photo = sanitizePhoto(photo);
       this.addLog(`${existing.name} is back`);
-      if (wasAwayLong) this.announce(existing, 'back');
+      if (wasAwayLong) this.notice(existing, 'join', `👋 ${existing.name} is back at the table`);
       this.broadcastPhotos();
       this.broadcast();
       this.maybeAutoResume();
       return existing;
     }
-    if (this.members.size >= MAX_PLAYERS) return null;
+    if (this.members.size >= MAX_MEMBERS) return null;
 
     const member: Member = {
       id: randomUUID(),
+      seated: false,
       userId: opts.userId,
       token: randomBytes(16).toString('hex'),
       name: sanitizeName(name),
@@ -211,20 +234,74 @@ export class Room {
     this.members.set(member.id, member);
     if (!this.hostId) this.hostId = member.id;
     const chips = typeof opts.chips === 'number' && opts.chips >= 0 ? opts.chips : undefined;
-    this.engine.addPlayer({ id: member.id, name: member.name, avatar: member.avatar }, chips);
-    this.addLog(chips !== undefined ? `${member.name} is back with ${chips} chips` : `${member.name} joined the table`);
-    this.announce(member, chips !== undefined ? 'back' : 'join');
-    this.saveStacks([member]);
+    if (this.engine.seatedCount < MAX_PLAYERS) {
+      this.seat(member, chips, false);
+    } else {
+      member.pendingChips = chips;
+      const place = [...this.members.values()].filter(m => !m.seated).length;
+      this.addLog(`${member.name} is watching (table full)`);
+      this.notice(member, 'join', `👀 ${member.name} joined to watch — all ${MAX_PLAYERS} seats are taken (#${place} in line for a seat)`);
+    }
     this.broadcastPhotos();
     this.broadcast();
     this.maybeStartNextHand();
     return member;
   }
 
+  private ledgerKey(m: Member): string {
+    return m.userId ? `u:${m.userId}` : `n:${m.name.toLowerCase()}`;
+  }
+
+  /**
+   * Give someone a seat. Chips: their saved stack (signed in), or what they left with earlier
+   * this session, or a fresh buy-in.
+   */
+  private seat(m: Member, saved: number | undefined, fromLine: boolean): void {
+    const key = this.ledgerKey(m);
+    let entry = this.ledger.get(key);
+    let chips: number;
+    let returning = false;
+    if (saved !== undefined && entry) {
+      chips = saved;
+      returning = true;
+    } else if (saved !== undefined) {
+      chips = saved;
+      entry = { name: m.name, buyIn: chips, leftWith: null };
+    } else if (entry && entry.leftWith !== null) {
+      chips = entry.leftWith;
+      returning = true;
+    } else {
+      chips = this.settings.startingChips;
+      if (entry) entry.buyIn += chips;
+      else entry = { name: m.name, buyIn: chips, leftWith: null };
+    }
+    entry.name = m.name;
+    entry.leftWith = null;
+    this.ledger.set(key, entry);
+    m.seated = true;
+    m.pendingChips = undefined;
+    this.engine.addPlayer({ id: m.id, name: m.name, avatar: m.avatar }, chips);
+    this.addLog(returning ? `${m.name} is back with $${chips}` : `${m.name} sits down with $${chips}`);
+    const verb = fromLine ? `🪑 ${m.name} took a seat` : returning ? `👋 ${m.name} is back` : `👋 ${m.name} joined the table`;
+    this.notice(m, 'join', returning
+      ? `${verb} with ${money(chips)} · bought in ${money(entry.buyIn)} so far`
+      : `${verb} · buy-in ${money(chips)}${entry.buyIn > chips ? ` (total ${money(entry.buyIn)})` : ''}`);
+    this.saveStacks([m]);
+  }
+
+  /** A seat opened up: the next person in line sits down. */
+  private seatFromLine(): void {
+    while (this.engine.seatedCount < MAX_PLAYERS) {
+      const next = [...this.members.values()].find(m => !m.seated && m.socketId);
+      if (!next) return;
+      this.seat(next, next.pendingChips, true);
+    }
+  }
+
   /** Remember signed-in players' chip counts so they get them back later (even after a restart). */
   private saveStacks(only?: Member[]): void {
     const rows = (only ?? [...this.members.values()])
-      .filter(m => m.userId)
+      .filter(m => m.userId && m.seated)
       .map(m => ({ userId: m.userId!, chips: this.engine.find(m.id)?.chips ?? 0 }));
     if (rows.length) this.queue(st => st.saveStacks(this.key, rows));
   }
@@ -246,12 +323,29 @@ export class Room {
     const m = this.members.get(memberId);
     if (!m) return;
     clearTimeout(m.dropTimer);
-    this.saveStacks([m]); // chips already in the pot stay there
-    this.members.delete(memberId);
+    if (m.seated) {
+      this.saveStacks([m]); // chips already in the pot stay there
+      const chips = this.engine.find(memberId)?.chips ?? 0;
+      const entry = this.ledger.get(this.ledgerKey(m));
+      if (this.engine.isHandInProgress) this.leftChips.set(memberId, chips);
+      this.members.delete(memberId);
+      this.engine.removePlayer(memberId);
+      this.addLog(`${m.name} left the table with $${chips}`);
+      if (entry) {
+        entry.leftWith = chips;
+        const diff = chips - entry.buyIn;
+        const result = diff > 0 ? `up ${money(diff)} 📈` : diff < 0 ? `down ${money(-diff)} 📉` : 'broke even';
+        this.notice(m, 'leave', `🚪 ${m.name} left the table · leaves with ${money(chips)} · bought in ${money(entry.buyIn)} · ${result}`);
+      } else {
+        this.notice(m, 'leave', `🚪 ${m.name} left the table with ${money(chips)}`);
+      }
+      this.seatFromLine();
+    } else {
+      this.members.delete(memberId);
+      this.addLog(`${m.name} stopped watching`);
+      this.notice(m, 'leave', `🚪 ${m.name} stopped watching`);
+    }
     this.transport.peerLeft(this.key, memberId);
-    this.engine.removePlayer(memberId);
-    this.addLog(`${m.name} left the table`);
-    this.announce(m, 'leave');
     if (this.hostId === memberId) this.hostId = this.connectedMembers()[0]?.id ?? [...this.members.keys()][0] ?? '';
     this.broadcastPhotos();
     this.afterEngineChange();
@@ -319,6 +413,7 @@ export class Room {
       this.turnDeadline = null;
       clearTimeout(this.nextHandTimer);
       this.nextHandTimer = undefined;
+      this.nextHandAt = null;
       this.addLog(`⏸ ${m.name} paused the game`);
     } else {
       this.resumeGame(`▶ ${m.name} resumed the game`);
@@ -364,6 +459,24 @@ export class Room {
     return null;
   }
 
+  /** Seconds between hands / seconds to act, changed without resetting the table. */
+  setTiming(memberId: string, t: { handDelaySeconds?: number; turnSeconds?: number }): string | null {
+    const m = this.members.get(memberId);
+    if (!m) return 'Not at this table';
+    const next = validateSettings({
+      ...this.settings,
+      ...(t.handDelaySeconds !== undefined ? { handDelaySeconds: t.handDelaySeconds } : {}),
+      ...(t.turnSeconds !== undefined ? { turnSeconds: t.turnSeconds } : {}),
+    });
+    if (next.handDelaySeconds === this.settings.handDelaySeconds && next.turnSeconds === this.settings.turnSeconds) return null;
+    this.settings = next;
+    this.addLog(`${m.name} set ${next.handDelaySeconds}s between hands and ${next.turnSeconds}s to act`);
+    if (this.named) this.queue(st => st.updateRoomSettings(this.key, this.settings));
+    this.lastActivity = Date.now();
+    this.broadcast();
+    return null;
+  }
+
   /** Stop play, give everyone a fresh stack (optionally new blinds), back to the lobby. */
   reset(memberId: string, changes: Partial<RoomSettings> = {}): string | null {
     const m = this.members.get(memberId);
@@ -372,6 +485,7 @@ export class Room {
     clearTimeout(this.turnTimer);
     clearTimeout(this.nextHandTimer);
     this.nextHandTimer = undefined;
+    this.nextHandAt = null;
     this.turnFor = null;
     this.turnDeadline = null;
     this.frozenTurnMs = null;
@@ -390,6 +504,10 @@ export class Room {
     });
     this.queue(st => st.clearStacks(this.key));
     this.saveStacks();
+    this.ledger.clear();
+    for (const x of this.members.values()) {
+      if (x.seated) this.ledger.set(this.ledgerKey(x), { name: x.name, buyIn: this.settings.startingChips, leftWith: null });
+    }
     this.addLog(`${m.name} reset the table`);
     this.lastActivity = Date.now();
     this.broadcast();
@@ -410,9 +528,15 @@ export class Room {
   }
 
   rebuy(memberId: string): void {
+    const before = this.engine.find(memberId)?.chips;
     this.engine.rebuy(memberId);
+    const after = this.engine.find(memberId)?.chips ?? 0;
     const m = this.members.get(memberId);
-    if (m) this.saveStacks([m]);
+    if (m && before === 0 && after > 0) {
+      const entry = this.ledger.get(this.ledgerKey(m));
+      if (entry) entry.buyIn += after;
+      this.saveStacks([m]);
+    }
     this.broadcast();
     this.maybeStartNextHand();
   }
@@ -425,11 +549,8 @@ export class Room {
   }
 
   /** "Joined / left the table" notice in the chat (the table also shows it on the board). */
-  private announce(m: Member, kind: 'join' | 'back' | 'leave'): void {
-    const text = kind === 'join' ? `👋 ${m.name} joined the table`
-      : kind === 'back' ? `👋 ${m.name} is back at the table`
-      : `🚪 ${m.name} left the table`;
-    this.chat.push({ id: ++this.chatId, from: m.id, name: m.name, text, at: Date.now(), system: kind === 'leave' ? 'leave' : 'join' });
+  private notice(m: Member, kind: 'join' | 'leave', text: string): void {
+    this.chat.push({ id: ++this.chatId, from: m.id, name: m.name, text, at: Date.now(), system: kind });
     if (this.chat.length > 100) this.chat.shift();
   }
 
@@ -485,11 +606,18 @@ export class Room {
     }, ms);
   }
 
+  private get handDelayMs(): number {
+    return this.timing.nextHandDelayMs ?? this.settings.handDelaySeconds * 1000;
+  }
+
   private maybeStartNextHand(): void {
     if (this.phase !== 'playing' || this.paused || this.engine.isHandInProgress || this.nextHandTimer) return;
-    const delay = this.engine.street === 'showdown' ? this.timing.nextHandDelayMs : Math.min(500, this.timing.nextHandDelayMs);
+    // After a hand: leave the cards up for the configured pause (with a countdown on screen).
+    const delay = this.engine.street === 'showdown' ? this.handDelayMs : Math.min(500, this.handDelayMs);
+    this.nextHandAt = this.engine.canStartHand() ? Date.now() + delay : null;
     this.nextHandTimer = setTimeout(() => {
       this.nextHandTimer = undefined;
+      this.nextHandAt = null;
       if (this.paused || this.engine.isHandInProgress) return;
       if (!this.engine.canStartHand()) {
         this.broadcast(); // wait for rebuys / new players
@@ -512,6 +640,7 @@ export class Room {
     this.store = null;
     clearTimeout(this.turnTimer);
     clearTimeout(this.nextHandTimer);
+    this.nextHandAt = null;
     this.members.clear();
   }
 
@@ -532,6 +661,7 @@ export class Room {
   private dealHand(): void {
     this.commitPendingHand();
     this.shown.clear();
+    this.leftChips.clear();
     this.engine.startHand();
     const e = this.engine;
     const firstLogId = [...e.log].reverse().find(l => l.kind === 'deal')?.id ?? 0;
@@ -558,7 +688,7 @@ export class Room {
     if (this.lastSavedHand === start.handNumber) return;
     this.lastSavedHand = start.handNumber;
 
-    const reveal = e.board.length === 5;
+    const reveal = e.board.length === 5 && e.runOutFrom < 0;
     const hand: StoredHand = {
       id: `${this.sessionId}:${start.handNumber}`,
       sessionId: this.sessionId,
@@ -569,7 +699,7 @@ export class Room {
       endedAt: Date.now(),
       smallBlind: start.smallBlind,
       bigBlind: start.bigBlind,
-      board: [...e.board],
+      board: e.runOutFrom >= 0 ? e.board.slice(0, e.runOutFrom) : [...e.board],
       pots: e.pots.map(p => ({ ...p })),
       winners: e.winners.map(w => ({ ...w })),
       actions: e.log
@@ -577,7 +707,7 @@ export class Room {
         .map(l => ({ kind: l.kind!, text: l.text, ...(l.playerId ? { playerId: l.playerId } : {}) })),
       players: start.players.map(sp => {
         const p = e.find(sp.id);
-        const endChips = p?.chips ?? 0;
+        const endChips = p?.chips ?? this.leftChips.get(sp.id) ?? 0;
         const folded = p ? p.folded : true;
         const showed = reveal && !folded;
         const desc = showed ? describeHand([...sp.cards, ...e.board]) : null;
@@ -616,7 +746,7 @@ export class Room {
     if (!p || !this.members.has(memberId)) return 'Not at this table';
     if (e.street !== 'showdown' || this.phase !== 'playing') return 'You can show your cards once the hand is over';
     if (p.holeCards.length !== 2) return 'You were not dealt into this hand';
-    const alreadyVisible = e.board.length === 5 && !p.folded;
+    const alreadyVisible = e.board.length === 5 && !p.folded && e.runOutFrom < 0;
     if (alreadyVisible || this.shown.has(memberId)) return null;
 
     this.shown.add(memberId);
@@ -726,7 +856,10 @@ export class Room {
       handStart: this.handStart, lastSavedHand: this.lastSavedHand, pendingHand: this.pendingHand,
       shown: [...this.shown],
       // Photos and live connections aren't saved; players resend them when they reconnect.
-      members: [...this.members.values()].map(m => ({ id: m.id, userId: m.userId, token: m.token, name: m.name, avatar: m.avatar })),
+      members: [...this.members.values()].map(m => ({
+        id: m.id, userId: m.userId, token: m.token, name: m.name, avatar: m.avatar, seated: m.seated, pendingChips: m.pendingChips,
+      })),
+      ledger: [...this.ledger.entries()],
       engine: this.engine.toSnapshot(),
       turnFor: this.turnFor,
       turnRemainingMs,
@@ -752,8 +885,9 @@ export class Room {
     r.lastSavedHand = snap.lastSavedHand;
     r.pendingHand = snap.pendingHand;
     r.shown = new Set(snap.shown ?? []);
+    r.ledger = new Map(snap.ledger ?? []);
     for (const m of snap.members) {
-      const member: Member = { ...m, photo: null, socketId: null, media: { mic: false, cam: false } };
+      const member: Member = { ...m, seated: m.seated ?? !!r.engine.find(m.id), photo: null, socketId: null, media: { mic: false, cam: false } };
       member.dropTimer = setTimeout(() => r.leave(member.id), Math.max(timing.disconnectGraceMs, RESTORE_GRACE_MS));
       r.members.set(member.id, member);
     }
@@ -779,7 +913,7 @@ export class Room {
 
   viewFor(viewerId: string): TableView {
     const e = this.engine;
-    const reveal = e.street === 'showdown' && e.board.length === 5;
+    const reveal = e.street === 'showdown' && e.board.length === 5 && e.runOutFrom < 0;
     const players: PublicPlayer[] = e.players.map(p => {
       const m = this.members.get(p.id);
       const visible = p.id === viewerId || (reveal && !p.folded) || this.shown.has(p.id);
@@ -824,7 +958,26 @@ export class Room {
       chat: this.chat.slice(-50),
       turnRemainingMs,
       legal: this.paused ? null : e.getLegalActions(viewerId),
+      nextHandInMs: this.nextHandAt && !this.paused ? Math.max(0, this.nextHandAt - Date.now()) : null,
+      runOutFrom: e.runOutFrom,
+      spectators: [...this.members.values()].filter(m => !m.seated).map((m): Spectator => ({
+        id: m.id, name: m.name, avatar: m.avatar, connected: !!m.socketId, mic: m.media.mic, cam: m.media.cam,
+      })),
+      ledger: this.ledgerRows(),
     };
+  }
+
+  /** Session money per person, biggest winners first. */
+  private ledgerRows(): LedgerRow[] {
+    const seatedByKey = new Map<string, Member>();
+    for (const m of this.members.values()) if (m.seated) seatedByKey.set(this.ledgerKey(m), m);
+    return [...this.ledger.entries()]
+      .map(([key, l]) => {
+        const m = seatedByKey.get(key);
+        const chips = m ? this.engine.find(m.id)?.chips ?? 0 : l.leftWith ?? 0;
+        return { name: m?.name ?? l.name, buyIn: l.buyIn, chips, present: !!m };
+      })
+      .sort((a, b) => (b.chips - b.buyIn) - (a.chips - a.buyIn));
   }
 
   private addLog(text: string): void {
@@ -865,7 +1018,13 @@ export function validateSettings(s: Partial<RoomSettings> | undefined): RoomSett
     startingChips: clamp(Math.floor(Number(s?.startingChips) || 1000), bb * 10, 1_000_000),
     turnSeconds: clamp(Math.floor(Number(s?.turnSeconds) || 30), 10, 120),
     theme: validTheme(s?.theme) ? s!.theme! : AUTO_THEME,
+    handDelaySeconds: clamp(Math.floor(Number(s?.handDelaySeconds) || 5), 2, 60),
   };
+}
+
+/** $1,234 */
+export function money(n: number): string {
+  return `$${Math.round(n).toLocaleString('en-US')}`;
 }
 
 export function validTheme(theme: unknown): theme is string {

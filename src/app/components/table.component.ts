@@ -2,6 +2,8 @@ import {
   ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { DatePipe } from '@angular/common';
+import { VideoTileComponent } from './video-tile.component';
 import { GameService } from '../poker/game.service';
 import { MediaService } from '../poker/media.service';
 import { Card } from '../poker/models';
@@ -22,7 +24,7 @@ export const APP_NAME = 'Poker Pros';
 @Component({
   selector: 'app-table',
   standalone: true,
-  imports: [SeatComponent, CardComponent, ActionBarComponent, RemoteAudioComponent, FormsModule, ProfileComponent, SessionHistoryComponent, IconComponent],
+  imports: [SeatComponent, CardComponent, ActionBarComponent, RemoteAudioComponent, FormsModule, ProfileComponent, SessionHistoryComponent, IconComponent, DatePipe, VideoTileComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <app-remote-audio />
@@ -102,6 +104,22 @@ export const APP_NAME = 'Poker Pros';
                 }
               </div>
             }
+            @if (s.spectators.length) {
+              <div class="rail" title="Watching — they get the next free seat">
+                <div class="rail-head">👀 Watching ({{ s.spectators.length }})</div>
+                @for (w of spectatorTiles(); track w.id) {
+                  <div class="watcher" [class.me]="w.id === s.youId" [class.offline]="!w.connected">
+                    <div class="w-tile">
+                      @if (w.cam && w.stream) { <app-video-tile [stream]="w.stream" [mirror]="w.id === s.youId" /> }
+                      @else if (w.photo) { <img [src]="w.photo" alt="" /> }
+                      @else { <span>{{ w.avatar }}</span> }
+                      @if (!w.mic) { <i class="w-mute"><app-icon name="mic" [off]="true" /></i> }
+                    </div>
+                    <div class="w-name">{{ $index + 1 }}. {{ w.name }}{{ w.id === s.youId ? ' (you)' : '' }}</div>
+                  </div>
+                }
+              </div>
+            }
             <div class="table">
               <div class="felt">
                 @if (theme().emblem) { <div class="emblem" aria-hidden="true">{{ theme().emblem }}</div> }
@@ -115,6 +133,7 @@ export const APP_NAME = 'Poker Pros';
                         {{ s.players.length < 2 ? 'Waiting for a friend…' : 'Deal the cards' }}
                       </button>
                       <div class="muted">Anyone at the table can deal once everyone has joined.</div>
+                      @if (amWatching()) { <div class="watching-note">👀 All seats are taken — you're #{{ linePosition() }} in line</div> }
                     </div>
                   } @else {
                     <div class="street-name">{{ streetName() }}</div>
@@ -132,14 +151,20 @@ export const APP_NAME = 'Poker Pros';
                         <div class="street" [class.current]="g.current" [class.dealt]="g.dealt">
                           <div class="street-cards">
                             @for (c of g.cards; track $index) {
-                              @if (c) { <app-card [card]="c" [highlight]="isWinningCard(c)" /> } @else { <div class="slot"></div> }
+                              @if (c) { <app-card [card]="c" [highlight]="isWinningCard(c)" [dim]="g.runOut" /> } @else { <div class="slot"></div> }
                             }
                           </div>
-                          <div class="street-label">{{ g.label }}</div>
+                          <div class="street-label">{{ g.label }}{{ g.runOut ? ' · not played' : '' }}</div>
                         </div>
                       }
                     </div>
-                    @if (banner(); as b) { <div class="banner">{{ b }}</div> }
+                    @if (banner(); as b) { <div class="banner">🏆 {{ b }}</div> }
+                    @if (nextHandSecs() !== null) {
+                      <div class="countdown">Next hand in <b>{{ nextHandSecs() }}s</b></div>
+                    }
+                    @if (amWatching()) {
+                      <div class="watching-note">👀 You're watching · #{{ linePosition() }} in line for a seat</div>
+                    }
                   }
                   @if (s.paused) {
                     <div class="paused">
@@ -162,11 +187,12 @@ export const APP_NAME = 'Poker Pros';
                   [blind]="s.phase !== 'playing' ? null : seat.index === s.smallBlindIndex ? 'SB' : seat.index === s.bigBlindIndex ? 'BB' : null"
                   [turnFraction]="s.currentPlayerId === seat.player.id ? turnFraction() : null"
                   [winnerCards]="seat.winner ? seat.winner.bestCards : null"
+                  [winnerAmount]="seat.winner?.amount ?? null"
                   [winnerHandName]="seat.winner?.handName || null"
                   [helperText]="seat.player.id === s.youId ? myHand() : null" />
                 @if (seat.player.bet > 0) {
                   <div class="bet" [style.left.%]="seat.bx" [style.top.%]="seat.by">
-                    <span class="chip"></span>{{ seat.player.bet }}
+                    <span class="chip"></span>\${{ seat.player.bet.toLocaleString() }}
                   </div>
                 }
               }
@@ -193,21 +219,37 @@ export const APP_NAME = 'Poker Pros';
         <aside class="panel" [class.open]="panelOpen()">
           <div class="tabs">
             <button [class.active]="tab() === 'chat'" (click)="tab.set('chat')">Chat</button>
-            <button [class.active]="tab() === 'log'" (click)="tab.set('log')">Hand log</button>
+            <button [class.active]="tab() === 'log'" (click)="tab.set('log')">Log</button>
+            <button [class.active]="tab() === 'money'" (click)="tab.set('money')">Money</button>
             <button class="close" (click)="togglePanel()" title="Hide">✕</button>
           </div>
           <div class="entries" #scroller>
             @if (tab() === 'chat') {
               @for (m of s.chat; track m.id) {
                 @if (m.system) {
-                  <div class="msg sys" [class.leave]="m.system === 'leave'">{{ m.text }}</div>
+                  <div class="msg sys" [class.leave]="m.system === 'leave'"><span class="time">{{ m.at | date: 'h:mm a' }}</span>{{ m.text }}</div>
                 } @else {
-                  <div class="msg" [class.mine]="m.from === s.youId"><b>{{ m.name }}</b> {{ m.text }}</div>
+                  <div class="msg" [class.mine]="m.from === s.youId"><span class="time">{{ m.at | date: 'h:mm a' }}</span><b>{{ m.name }}</b> {{ m.text }}</div>
                 }
               } @empty { <div class="muted">Say hi 👋</div> }
-            } @else {
+            } @else if (tab() === 'log') {
               <button class="hist-link" (click)="historyOpen.set(true)">📜 Full table history (saved on server)</button>
-              @for (l of s.log; track l.id) { <div [class.sep]="l.text.startsWith('—')">{{ l.text }}</div> }
+              @for (l of s.log; track l.id) {
+                <div [class.sep]="l.text.startsWith('—')">@if (l.at) { <span class="time">{{ l.at | date: 'h:mm:ss a' }}</span> }{{ l.text }}</div>
+              }
+            } @else {
+              <div class="money">
+                <div class="m-row m-head"><span>Player</span><span>Buy-in</span><span>Now</span><span>+/−</span></div>
+                @for (r of s.ledger; track r.name) {
+                  <div class="m-row" [class.gone]="!r.present">
+                    <span class="m-name">{{ r.name }}{{ r.present ? '' : ' (left)' }}</span>
+                    <span>\${{ r.buyIn.toLocaleString() }}</span>
+                    <span>\${{ r.chips.toLocaleString() }}</span>
+                    <b [class.pos]="r.chips > r.buyIn" [class.neg]="r.chips < r.buyIn">{{ signedMoney(r.chips - r.buyIn) }}</b>
+                  </div>
+                } @empty { <div class="muted">Nobody has bought in yet.</div> }
+                <p class="muted">This session: buy-in includes rebuys; "Now" is current chips (or what they left with).</p>
+              </div>
             }
           </div>
           @if (tab() === 'chat') {
@@ -238,6 +280,12 @@ export const APP_NAME = 'Poker Pros';
                   {{ s.paused ? '▶ Resume game' : '⏸ Pause game' }}
                 </button>
               }
+              <h3>Timing</h3>
+              <div class="grid">
+                <label>Seconds between hands<input type="number" min="2" max="60" [(ngModel)]="adminDelay" /></label>
+                <label>Seconds to act<input type="number" min="10" max="120" [(ngModel)]="adminTurn" /></label>
+              </div>
+              <button class="pause-btn alt" (click)="saveTiming()">Save timing (no reset needed)</button>
               <h3>Table theme</h3>
               <p class="muted">Changes the board for everyone at the table.</p>
               <div class="themes">
@@ -385,7 +433,8 @@ export const APP_NAME = 'Poker Pros';
     .paused { position: absolute; inset: 0; border-radius: 999px; background: rgba(8,5,20,.72); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #fff; z-index: 3; }
     .paused .big { font-size: clamp(20px, 4.5cqh, 38px); font-weight: 900; }
     .slot { width: var(--card-w); height: calc(var(--card-w) * 1.42); border-radius: calc(var(--card-w) * .12); border: 2px dashed rgba(255,255,255,.18); }
-    .banner { background: rgba(0,0,0,.55); color: #4ade80; font-weight: 800; padding: 6px 14px; border-radius: 10px; animation: pop .4s; font-size: clamp(13px, 2.2cqh, 20px); max-width: 60cqw; }
+    .banner { background: linear-gradient(135deg, rgba(120,80,0,.92), rgba(60,40,0,.92)); color: #ffe27a; font-weight: 900; padding: 8px 18px; border-radius: 12px;
+      border: 2px solid #ffd54a; box-shadow: 0 0 24px rgba(255,213,74,.55); animation: pop .4s; font-size: clamp(14px, 2.6cqh, 24px); max-width: 64cqw; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
     .bet { position: absolute; transform: translate(-50%, -50%); z-index: 1; display: flex; align-items: center; gap: 4px; color: #fff; font-weight: 700; font-size: clamp(12px, 1.8cqh, 16px); background: rgba(0,0,0,.4); padding: 2px 8px 2px 3px; border-radius: 12px; }
     .chip { width: 16px; height: 16px; border-radius: 50%; background: radial-gradient(circle, #fff 30%, #e11d48 32%); border: 2px dashed #fff; }
     .controls { flex: 0 0 clamp(230px, 22vw, 290px); min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 0 6px; }
@@ -404,6 +453,27 @@ export const APP_NAME = 'Poker Pros';
     .ann.leave { background: rgba(127, 29, 29, .95); border-color: rgba(248,113,113,.6); }
     @keyframes ann-out { to { opacity: 0; transform: translateY(-8px); } }
     .msg.sys { color: #86efac; font-style: italic; font-size: 12px; }
+    .time { color: #6f6796; font-size: 10px; font-style: normal; margin-right: 6px; font-variant-numeric: tabular-nums; }
+    .countdown { background: rgba(0,0,0,.5); color: #e8e4ff; padding: 4px 14px; border-radius: 999px; font-size: clamp(12px, 2cqh, 17px); }
+    .countdown b { color: var(--accent, #ffd54a); font-variant-numeric: tabular-nums; }
+    .watching-note { background: rgba(124,77,255,.35); color: #fff; padding: 4px 12px; border-radius: 999px; font-size: clamp(11px, 1.8cqh, 15px); font-weight: 700; }
+    .money { display: flex; flex-direction: column; gap: 4px; }
+    .m-row { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 6px; align-items: center; padding: 5px 6px; border-radius: 6px; background: #0e0b1a; font-variant-numeric: tabular-nums; }
+    .m-row span:not(.m-name), .m-row b { text-align: right; }
+    .m-head { background: none; color: #8b82b3; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+    .m-name { color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .m-row.gone { opacity: .6; }
+    .pos { color: #4ade80; } .neg { color: #f87171; }
+    .rail { position: absolute; left: 4px; top: 4px; z-index: 4; display: flex; flex-direction: column; gap: 6px; max-height: calc(100% - 8px); overflow-y: auto;
+      background: rgba(12,9,26,.75); border: 1px solid #3c3360; border-radius: 12px; padding: 6px; width: clamp(84px, 9cqw, 120px); }
+    .rail-head { color: #c4b5fd; font-size: 11px; font-weight: 800; text-align: center; }
+    .watcher { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+    .watcher.offline { opacity: .5; }
+    .w-tile { position: relative; width: 100%; aspect-ratio: 4 / 3; border-radius: 8px; overflow: hidden; background: #2c2547; display: grid; place-items: center; font-size: 26px; border: 2px solid #3c3360; }
+    .watcher.me .w-tile { border-color: #7c4dff; }
+    .w-tile img, .w-tile app-video-tile { width: 100%; height: 100%; object-fit: cover; }
+    .w-mute { position: absolute; top: 2px; left: 2px; --icon-bg: #dc2626; background: #dc2626; color: #fff; border-radius: 50%; width: 18px; height: 18px; display: grid; place-items: center; font-size: 10px; font-style: normal; }
+    .w-name { color: #e8e4ff; font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .msg.sys.leave { color: #fca5a5; }
     .rebuy button { background: #16a34a; color: #fff; border: 0; border-radius: 10px; padding: 10px 18px; font-weight: 700; cursor: pointer; }
 
@@ -475,7 +545,7 @@ export class TableComponent {
   readonly appName = APP_NAME;
   scroller = viewChild<ElementRef<HTMLDivElement>>('scroller');
   copied = signal(false);
-  tab = signal<'chat' | 'log'>('chat');
+  tab = signal<'chat' | 'log' | 'money'>('chat');
   panelOpen = signal(this.initialPanelState());
   adminOpen = signal(false);
   soundMenu = signal(false);
@@ -489,6 +559,48 @@ export class TableComponent {
   adminSb = 1;
   adminBb = 2;
   adminBuyIn = 200;
+  adminDelay = 5;
+  adminTurn = 30;
+
+  /** Seconds until the next deal (counts down on the board), or null. */
+  nextHandSecs = computed(() => {
+    const s = this.game.state();
+    if (!s || s.nextHandInMs === null || s.paused) return null;
+    const left = s.nextHandInMs - (this.now() - this.game.receivedAt());
+    return Math.max(0, Math.ceil(left / 1000));
+  });
+
+  /** You're in the room without a seat. */
+  amWatching = computed(() => {
+    const s = this.game.state();
+    return !!s && s.spectators.some(w => w.id === s.youId);
+  });
+  linePosition = computed(() => {
+    const s = this.game.state();
+    return s ? s.spectators.findIndex(w => w.id === s.youId) + 1 : 0;
+  });
+
+  /** People watching, with their video / photo. */
+  spectatorTiles = computed(() => {
+    const s = this.game.state();
+    if (!s) return [];
+    const remote = this.media.remoteStreams();
+    const photos = this.game.photos();
+    return s.spectators.map(w => ({
+      ...w,
+      stream: w.id === s.youId ? this.media.localStream() : remote[w.id] ?? null,
+      photo: photos[w.id] ?? null,
+    }));
+  });
+
+  saveTiming(): void {
+    this.game.setTiming({ handDelaySeconds: Math.floor(+this.adminDelay || 5), turnSeconds: Math.floor(+this.adminTurn || 30) });
+    this.adminOpen.set(false);
+  }
+
+  signedMoney(n: number): string {
+    return (n > 0 ? '+$' : n < 0 ? '−$' : '$') + Math.abs(n).toLocaleString();
+  }
 
   /** Highest chat message id the user has seen (for the unread badge). */
   private seenChatId = signal(0);
@@ -596,10 +708,13 @@ export class TableComponent {
     const b = s?.board ?? [];
     const street = s?.street;
     const at = (i: number) => b[i] ?? null;
+    // Cards dealt only to show what would have come after everyone folded.
+    const from = s?.runOutFrom ?? -1;
+    const runOut = (i: number) => from >= 0 && i >= from;
     return [
-      { label: 'Flop', cards: [at(0), at(1), at(2)], dealt: b.length >= 3, current: street === 'flop' },
-      { label: 'Turn', cards: [at(3)], dealt: b.length >= 4, current: street === 'turn' },
-      { label: 'River', cards: [at(4)], dealt: b.length >= 5, current: street === 'river' },
+      { label: 'Flop', cards: [at(0), at(1), at(2)], dealt: b.length >= 3, current: street === 'flop', runOut: runOut(0) },
+      { label: 'Turn', cards: [at(3)], dealt: b.length >= 4, current: street === 'turn', runOut: runOut(3) },
+      { label: 'River', cards: [at(4)], dealt: b.length >= 5, current: street === 'river', runOut: runOut(4) },
     ];
   });
 
@@ -612,7 +727,7 @@ export class TableComponent {
     const s = this.game.state();
     if (!s || s.street !== 'showdown' || !s.winners.length) return null;
     return s.winners
-      .map(w => `${s.players.find(p => p.id === w.playerId)?.name ?? 'Someone'} wins $${w.amount}${w.handName ? ' — ' + w.handName : ''}`)
+      .map(w => `${s.players.find(p => p.id === w.playerId)?.name ?? 'Someone'} wins $${w.amount.toLocaleString()}${w.handName ? ' — ' + w.handName : ''}`)
       .join(' · ');
   });
 
@@ -669,6 +784,8 @@ export class TableComponent {
     this.adminSb = s.smallBlind;
     this.adminBb = s.bigBlind;
     this.adminBuyIn = s.startingChips;
+    this.adminDelay = s.handDelaySeconds;
+    this.adminTurn = s.turnSeconds;
     this.adminOpen.set(true);
   }
 

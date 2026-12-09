@@ -13,7 +13,7 @@ async function main() {
 
   const a = room.join('sA', 'Alice', '🦊')!;
   const b = room.join('sB', 'Bob', '🐻')!;
-  assert.deepEqual(sys(), ['join:👋 Alice joined the table', 'join:👋 Bob joined the table']);
+  assert.deepEqual(sys(), ['join:👋 Alice joined the table · buy-in $1,000', 'join:👋 Bob joined the table · buy-in $1,000']);
   assert.equal(views.get('sA')!.chat.find(m => m.text.includes('Bob'))!.from, b.id, 'notice carries the player id');
 
   // A quick reconnect (phone screen locked for a moment) doesn't spam the chat.
@@ -23,14 +23,14 @@ async function main() {
 
   room.sendChat(a.id, 'hi');
   room.leave(b.id);
-  assert.deepEqual(sys().slice(-1), ['leave:🚪 Bob left the table']);
+  assert.match(sys().at(-1)!, /^leave:🚪 Bob left the table · leaves with \$1,000 · bought in \$1,000 · broke even$/);
   assert.equal(views.get('sA')!.chat.filter(m => !m.system).length, 1, 'normal chat untouched');
 
   // Dropped for longer than the grace period → removed → "left".
   const c = room.join('sC', 'Cara', '🐱')!;
   room.disconnect(c.id, 'sC');
   await sleep(80);
-  assert.deepEqual(sys().slice(-1), ['leave:🚪 Cara left the table']);
+  assert.match(sys().at(-1)!, /^leave:🚪 Cara left the table/);
   console.log('✓ join / leave notices in chat');
   room.dispose();
 }
