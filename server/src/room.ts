@@ -90,7 +90,12 @@ interface Member {
   socketId: string | null;
   media: MediaState;
   dropTimer?: ReturnType<typeof setTimeout>;
+  /** When the socket dropped (for the "is back" notice). */
+  disconnectedAt?: number;
 }
+
+/** A dropped player who comes back after this long gets an "is back" notice in chat. */
+const BACK_NOTICE_MS = 15_000;
 
 /**
  * One poker table. The server's engine is the single source of truth:
@@ -172,6 +177,8 @@ export class Room {
 
     if (existing) {
       clearTimeout(existing.dropTimer);
+      const wasAwayLong = !existing.socketId && !!existing.disconnectedAt && Date.now() - existing.disconnectedAt > BACK_NOTICE_MS;
+      existing.disconnectedAt = undefined;
       if (existing.socketId && existing.socketId !== socketId) {
         // Same player opened the table somewhere else: move the seat to the new device.
         this.transport.closed(existing.socketId, 'You joined this table from another device');
@@ -183,6 +190,7 @@ export class Room {
       if (avatar) existing.avatar = sanitizeAvatar(avatar);
       if (photo !== undefined) existing.photo = sanitizePhoto(photo);
       this.addLog(`${existing.name} is back`);
+      if (wasAwayLong) this.announce(existing, 'back');
       this.broadcastPhotos();
       this.broadcast();
       this.maybeAutoResume();
@@ -205,6 +213,7 @@ export class Room {
     const chips = typeof opts.chips === 'number' && opts.chips >= 0 ? opts.chips : undefined;
     this.engine.addPlayer({ id: member.id, name: member.name, avatar: member.avatar }, chips);
     this.addLog(chips !== undefined ? `${member.name} is back with ${chips} chips` : `${member.name} joined the table`);
+    this.announce(member, chips !== undefined ? 'back' : 'join');
     this.saveStacks([member]);
     this.broadcastPhotos();
     this.broadcast();
@@ -225,6 +234,7 @@ export class Room {
     const m = this.members.get(memberId);
     if (!m || m.socketId !== socketId) return; // a newer socket already took over
     m.socketId = null;
+    m.disconnectedAt = Date.now();
     m.media = { mic: false, cam: false };
     this.transport.peerLeft(this.key, memberId);
     this.addLog(`${m.name} disconnected`);
@@ -241,6 +251,7 @@ export class Room {
     this.transport.peerLeft(this.key, memberId);
     this.engine.removePlayer(memberId);
     this.addLog(`${m.name} left the table`);
+    this.announce(m, 'leave');
     if (this.hostId === memberId) this.hostId = this.connectedMembers()[0]?.id ?? [...this.members.keys()][0] ?? '';
     this.broadcastPhotos();
     this.afterEngineChange();
@@ -411,6 +422,15 @@ export class Room {
     if (!m) return;
     m.media = { mic: !!media.mic, cam: !!media.cam };
     this.broadcast();
+  }
+
+  /** "Joined / left the table" notice in the chat (the table also shows it on the board). */
+  private announce(m: Member, kind: 'join' | 'back' | 'leave'): void {
+    const text = kind === 'join' ? `👋 ${m.name} joined the table`
+      : kind === 'back' ? `👋 ${m.name} is back at the table`
+      : `🚪 ${m.name} left the table`;
+    this.chat.push({ id: ++this.chatId, from: m.id, name: m.name, text, at: Date.now(), system: kind === 'leave' ? 'leave' : 'join' });
+    if (this.chat.length > 100) this.chat.shift();
   }
 
   sendChat(memberId: string, text: string): void {

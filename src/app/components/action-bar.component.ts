@@ -10,9 +10,19 @@ import { IconComponent } from './icon.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (legal(); as l) {
-      <div class="bar">
+      <div class="bar act">
         @if (l.canBet || l.canRaise) {
           <div class="raise">
+            <div class="amount-row">
+              <button class="step" (click)="step(-1)" [disabled]="amount() <= l.minRaiseTo" aria-label="Less (one big blind)" title="− \${{ bigBlind() }}">−</button>
+              <label class="money" title="Type an amount (↑ / ↓ keys also work)">
+                <span>$</span>
+                <input type="number" inputmode="numeric" [min]="l.minRaiseTo" [max]="l.maxRaiseTo" [step]="bigBlind()"
+                       [ngModel]="amount()" (ngModelChange)="typed($event)" (blur)="clampAmount()"
+                       (keydown.enter)="raise()" (focus)="selectAll($event)" aria-label="Bet or raise amount" />
+              </label>
+              <button class="step" (click)="step(1)" [disabled]="amount() >= l.maxRaiseTo" aria-label="More (one big blind)" title="+ \${{ bigBlind() }}">+</button>
+            </div>
             <div class="presets">
               <button (click)="amount.set(l.minRaiseTo)">Min</button>
               <button (click)="preset(0.5)">½ Pot</button>
@@ -20,41 +30,31 @@ import { IconComponent } from './icon.component';
               <button (click)="preset(1)">Pot</button>
               <button (click)="amount.set(l.maxRaiseTo)">All-in</button>
             </div>
-            <div class="amount-row">
-              <button class="step" (click)="step(-1)" [disabled]="amount() <= l.minRaiseTo" aria-label="Decrease">−</button>
-              <input class="range" type="range" [min]="l.minRaiseTo" [max]="l.maxRaiseTo" [step]="1"
-                     [ngModel]="amount()" (ngModelChange)="amount.set(+$event)" aria-label="Raise amount slider" />
-              <button class="step" (click)="step(1)" [disabled]="amount() >= l.maxRaiseTo" aria-label="Increase">+</button>
-              <label class="money" title="Type an amount">
-                <span>$</span>
-                <input type="number" inputmode="numeric" [min]="l.minRaiseTo" [max]="l.maxRaiseTo" [step]="bigBlind()"
-                       [ngModel]="amount()" (ngModelChange)="typed($event)" (blur)="clampAmount()"
-                       (keydown.enter)="raise()" aria-label="Raise amount" />
-              </label>
-            </div>
             <div class="hint">
               @if (amount() < l.minRaiseTo) {
-                Minimum is \${{ l.minRaiseTo }} — it will be raised to that
+                Minimum is \${{ l.minRaiseTo }}
               } @else {
-                {{ l.canBet ? 'Bet' : 'Raise to' }} \${{ l.minRaiseTo }}–\${{ l.maxRaiseTo }} · type, slide or tap a preset
+                {{ l.canBet ? 'Bet' : 'Raise to' }} \${{ l.minRaiseTo }} – \${{ l.maxRaiseTo }}
               }
             </div>
           </div>
         }
         <div class="buttons">
-          <button class="fold" (click)="game.act({ type: 'fold' })">Fold</button>
-          @if (l.canCheck) {
-            <button class="check" (click)="game.act({ type: 'check' })">Check</button>
-          } @else {
-            <button class="call" (click)="game.act({ type: 'call' })">
-              {{ l.callAmount >= myChips() ? 'All-in' : 'Call' }} {{ l.callAmount }}
-            </button>
-          }
           @if (l.canBet || l.canRaise) {
             <button class="raise-btn" (click)="raise()">
-              {{ amount() >= l.maxRaiseTo ? 'All-in' : l.canBet ? 'Bet' : 'Raise to' }} {{ amount() }}
+              {{ amount() >= l.maxRaiseTo ? 'All-in' : l.canBet ? 'Bet' : 'Raise to' }} \${{ clamped() }}
             </button>
           }
+          <div class="pair">
+            <button class="fold" (click)="game.act({ type: 'fold' })">Fold</button>
+            @if (l.canCheck) {
+              <button class="check" (click)="game.act({ type: 'check' })">Check</button>
+            } @else {
+              <button class="call" (click)="game.act({ type: 'call' })">
+                {{ l.callAmount >= myChips() ? 'All-in' : 'Call' }} \${{ l.callAmount }}
+              </button>
+            }
+          </div>
         </div>
       </div>
     } @else if (showState()) {
@@ -69,52 +69,69 @@ import { IconComponent } from './icon.component';
     } @else if (game.state()?.paused) {
       <div class="bar waiting">⏸ Game paused — anyone can resume</div>
     } @else if (waiting()) {
-      <div class="bar waiting">Waiting for {{ waiting() }}…</div>
+      <div class="bar waiting">Waiting for <b>{{ waiting() }}</b>…</div>
+    } @else {
+      <div class="bar waiting">Next hand coming up…</div>
     }
   `,
   styles: [`
+    :host { display: block; }
     .bar {
-      display: flex; gap: 16px; align-items: flex-end; justify-content: center; flex-wrap: wrap;
-      background: rgba(18, 14, 32, .95); border: 1px solid #3c3360; border-radius: 14px; padding: 12px 16px;
+      display: flex; flex-direction: column; gap: 10px;
+      background: rgba(18, 14, 32, .95); border: 1px solid #3c3360; border-radius: 14px; padding: 10px;
     }
-    .waiting { color: #a99fd0; font-size: 14px; padding: 18px; }
-    .buttons { display: flex; gap: 10px; }
+    .waiting { color: #a99fd0; font-size: 14px; padding: 16px 12px; text-align: center; align-items: center; justify-content: center; }
+    .waiting b { color: #fff; }
     button {
-      border: 0; border-radius: 10px; padding: 12px 22px; font: 700 15px system-ui; color: #fff; cursor: pointer;
-      transition: transform .1s, filter .1s;
+      border: 0; border-radius: 10px; padding: 12px 10px; font: 700 15px system-ui; color: #fff; cursor: pointer;
+      transition: transform .1s, filter .1s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     button:hover { filter: brightness(1.15); }
     button:active { transform: scale(.96); }
     .fold { background: #b91c1c; }
     .check, .call { background: #2563eb; }
-    .raise-btn { background: #16a34a; min-width: 140px; }
-    .raise { display: flex; flex-direction: column; gap: 8px; min-width: min(420px, 100%); flex: 1 1 360px; max-width: 520px; }
-    .presets { display: flex; gap: 6px; flex-wrap: wrap; }
-    .presets button { padding: 7px 11px; font-size: 13px; background: #3c3360; }
-    .amount-row { display: flex; align-items: center; gap: 8px; }
-    .range { flex: 1; min-width: 90px; accent-color: #16a34a; height: 28px; }
-    .step { width: 36px; height: 36px; padding: 0; border-radius: 50%; background: #2c2547; border: 1px solid #3c3360; font-size: 20px; line-height: 1; flex-shrink: 0; }
-    .step:disabled { opacity: .4; cursor: default; }
+    .raise-btn { background: #16a34a; width: 100%; font-size: 16px; }
+    .raise { display: flex; flex-direction: column; gap: 8px; }
+    .amount-row { display: flex; align-items: stretch; gap: 6px; }
+    .step {
+      flex: 0 0 44px; height: 44px; padding: 0; border-radius: 10px; background: #2c2547; border: 1px solid #4b4175;
+      font-size: 24px; font-weight: 800; line-height: 1;
+    }
+    .step:disabled { opacity: .35; cursor: default; }
     .money {
-      display: flex; align-items: center; gap: 2px; flex-shrink: 0;
+      flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px;
       background: #0e0b1a; border: 2px solid #16a34a; border-radius: 10px; padding: 0 8px;
     }
-    .money span { color: #4ade80; font-weight: 800; font-size: 17px; }
+    .money span { color: #4ade80; font-weight: 800; font-size: 18px; }
     .money input {
-      width: 92px; padding: 8px 2px; border: 0; background: transparent; color: #fff;
-      font: 800 18px system-ui; outline: none; -moz-appearance: textfield;
+      width: 100%; min-width: 0; padding: 8px 2px; border: 0; background: transparent; color: #fff; text-align: center;
+      font: 800 20px system-ui; outline: none; -moz-appearance: textfield;
     }
     .money input::-webkit-outer-spin-button, .money input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-    .hint { font-size: 12px; color: #a99fd0; }
-    .show-bar { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 10px 16px; }
-    .show-btn { display: inline-flex; align-items: center; gap: 8px; background: #7c3aed; font-size: 15px; padding: 10px 18px; }
+    .presets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+    .presets button { padding: 7px 0; font-size: 12px; background: #3c3360; border-radius: 8px; }
+    .hint { font-size: 11px; color: #a99fd0; text-align: center; margin-top: -2px; }
+    .buttons { display: flex; flex-direction: column; gap: 8px; }
+    .pair { display: flex; gap: 8px; }
+    .pair button { flex: 1; min-width: 0; }
+    .show-bar { gap: 10px; }
+    .show-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: #7c3aed; font-size: 15px; padding: 10px 18px; }
     .shown { display: inline-flex; align-items: center; gap: 6px; color: #4ade80; font-weight: 700; }
-    @media (max-width: 700px) {
-      .bar { flex-direction: column; align-items: stretch; gap: 10px; padding: 10px; }
-      .raise { min-width: 0; max-width: none; flex: none; }
-      .buttons { justify-content: space-between; }
-      .buttons button { flex: 1; padding: 12px 8px; }
-      .raise-btn { min-width: 0; }
+    /* Phones held upright: the panel sits under the table in a fixed-height strip, two columns side by side. */
+    @media (orientation: portrait) and (max-width: 900px) {
+      :host { height: 100%; }
+      .bar { height: 100%; }
+      .bar.act { flex-direction: row; align-items: stretch; gap: 8px; padding: 8px; }
+      .raise, .buttons { flex: 1 1 0; min-width: 0; justify-content: space-between; }
+      .raise { gap: 6px; }
+      .hint { display: none; }
+      button { padding: 8px 6px; font-size: 14px; }
+      .raise-btn { font-size: 14px; flex: 1; }
+      .pair { flex: 1; }
+      .step { flex-basis: 38px; height: 38px; font-size: 20px; }
+      .money input { font-size: 17px; padding: 6px 2px; }
+      .presets button { padding: 6px 0; font-size: 11px; }
+      .show-bar { flex-direction: row; }
     }
   `],
 })
@@ -130,7 +147,7 @@ export class ActionBarComponent {
   });
 
   constructor() {
-    // Reset the slider only when a new decision starts — not on every broadcast (chat, media…).
+    // Pre-fill the minimum raise only when a new decision starts — not on every broadcast (chat, media…).
     let lastKey = '';
     effect(() => {
       const l = this.legal();
@@ -142,6 +159,18 @@ export class ActionBarComponent {
   }
 
   bigBlind = computed(() => this.game.state()?.settings.bigBlind ?? 2);
+
+  /** The amount that will actually be sent (typed values are kept inside the allowed range). */
+  clamped = computed(() => {
+    const l = this.legal();
+    return l ? Math.max(l.minRaiseTo, Math.min(this.amount() || l.minRaiseTo, l.maxRaiseTo)) : 0;
+  });
+
+  /** Tapping the box selects the number so you can type over it. */
+  selectAll(e: Event): void {
+    const el = e.target as HTMLInputElement;
+    setTimeout(() => el.select());
+  }
 
   /**
    * Between hands: 'can' when you may reveal your cards (you folded, or won without a showdown),
@@ -157,11 +186,11 @@ export class ActionBarComponent {
     return alreadyVisible ? null : 'can';
   });
 
-  /** − / + buttons move by one big blind. */
+  /** − / + buttons move by one big blind (from the allowed range). */
   step(direction: 1 | -1): void {
     const l = this.legal();
     if (!l) return;
-    const next = this.amount() + direction * this.bigBlind();
+    const next = this.clamped() + direction * this.bigBlind();
     this.amount.set(Math.max(l.minRaiseTo, Math.min(next, l.maxRaiseTo)));
   }
 

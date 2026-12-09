@@ -20,6 +20,8 @@ export interface ChatMessage {
   name: string;
   text: string;
   at: number;
+  /** Set for automatic "joined / left the table" notices (from = that player's id). */
+  system?: 'join' | 'leave';
 }
 
 /** A seat as seen by one particular viewer (other players' cards hidden until showdown). */

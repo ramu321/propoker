@@ -86,6 +86,13 @@ export const APP_NAME = 'Poker Pros';
           @if (media.audioBlocked()) { <div class="toast tap">🔈 Tap anywhere to turn on sound</div> }
           @if (game.error() || media.error(); as msg) { <div class="toast">{{ msg }}</div> }
 
+          @if (announcements().length) {
+            <div class="announce" aria-live="polite">
+              @for (a of announcements(); track a.id) { <div class="ann" [class.leave]="a.kind === 'leave'">{{ a.text }}</div> }
+            </div>
+          }
+
+          <div class="stage">
           <div class="table-wrap">
             @if (decorations().length) {
               <div class="decor" aria-hidden="true">
@@ -166,15 +173,19 @@ export const APP_NAME = 'Poker Pros';
             </div>
           </div>
 
-          <div class="controls">
-            @if (needsRebuy()) {
-              <div class="rebuy">
-                You're out of chips!
-                <button (click)="game.rebuy()">Rebuy \${{ s.settings.startingChips }}</button>
-              </div>
-            } @else if (s.phase === 'playing') {
-              <app-action-bar />
-            }
+          <!-- Betting panel beside the table (under it on phones held upright): fixed size, so the board never jumps. -->
+          @if (s.phase === 'playing') {
+            <div class="controls">
+              @if (needsRebuy()) {
+                <div class="rebuy">
+                  <span>You're out of chips!</span>
+                  <button (click)="game.rebuy()">Rebuy \${{ s.settings.startingChips }}</button>
+                </div>
+              } @else {
+                <app-action-bar />
+              }
+            </div>
+          }
           </div>
         </div>
 
@@ -188,7 +199,11 @@ export const APP_NAME = 'Poker Pros';
           <div class="entries" #scroller>
             @if (tab() === 'chat') {
               @for (m of s.chat; track m.id) {
-                <div class="msg" [class.mine]="m.from === s.youId"><b>{{ m.name }}</b> {{ m.text }}</div>
+                @if (m.system) {
+                  <div class="msg sys" [class.leave]="m.system === 'leave'">{{ m.text }}</div>
+                } @else {
+                  <div class="msg" [class.mine]="m.from === s.youId"><b>{{ m.name }}</b> {{ m.text }}</div>
+                }
               } @empty { <div class="muted">Say hi 👋</div> }
             } @else {
               <button class="hist-link" (click)="historyOpen.set(true)">📜 Full table history (saved on server)</button>
@@ -328,7 +343,8 @@ export const APP_NAME = 'Poker Pros';
     /* The table fills every pixel left over by the header and action bar.
        All sizes below are relative to the table box (container query units), so
        hiding the chat or rotating a phone makes the board, cards and seats grow. */
-    .table-wrap { flex: 1; min-height: 0; position: relative; }
+    .stage { flex: 1; min-height: 0; display: flex; gap: 8px; }
+    .table-wrap { flex: 1; min-height: 0; min-width: 0; position: relative; }
     .table {
       position: absolute; inset: 0; container-type: size;
       --seat-w: clamp(64px, min(11cqw, 15cqh), 190px);
@@ -372,8 +388,23 @@ export const APP_NAME = 'Poker Pros';
     .banner { background: rgba(0,0,0,.55); color: #4ade80; font-weight: 800; padding: 6px 14px; border-radius: 10px; animation: pop .4s; font-size: clamp(13px, 2.2cqh, 20px); max-width: 60cqw; }
     .bet { position: absolute; transform: translate(-50%, -50%); z-index: 1; display: flex; align-items: center; gap: 4px; color: #fff; font-weight: 700; font-size: clamp(12px, 1.8cqh, 16px); background: rgba(0,0,0,.4); padding: 2px 8px 2px 3px; border-radius: 12px; }
     .chip { width: 16px; height: 16px; border-radius: 50%; background: radial-gradient(circle, #fff 30%, #e11d48 32%); border: 2px dashed #fff; }
-    .controls { display: flex; justify-content: center; padding: 4px 0 2px; min-height: 64px; }
-    .rebuy { display: flex; gap: 14px; align-items: center; color: #fff; font-weight: 600; }
+    .controls { flex: 0 0 clamp(230px, 22vw, 290px); min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 0 6px; }
+    .rebuy { display: flex; flex-direction: column; gap: 10px; align-items: stretch; text-align: center; color: #fff; font-weight: 600;
+      background: rgba(18, 14, 32, .95); border: 1px solid #3c3360; border-radius: 14px; padding: 14px; }
+    @media (orientation: portrait) and (max-width: 900px) {
+      .stage { flex-direction: column; gap: 4px; }
+      .controls { flex: 0 0 112px; justify-content: stretch; padding: 0 0 2px; }
+      .rebuy { height: 100%; justify-content: center; flex-direction: row; align-items: center; }
+    }
+    .announce { position: absolute; top: 54px; left: 50%; transform: translateX(-50%); z-index: 12; display: flex; flex-direction: column;
+      align-items: center; gap: 6px; pointer-events: none; }
+    .ann { background: rgba(22, 101, 52, .95); color: #fff; font-weight: 800; padding: 8px 18px; border-radius: 999px; font-size: 15px;
+      box-shadow: 0 8px 24px rgba(0,0,0,.5); border: 1px solid rgba(74,222,128,.6); white-space: nowrap;
+      animation: pop .3s, ann-out .5s ease-in 3.5s forwards; }
+    .ann.leave { background: rgba(127, 29, 29, .95); border-color: rgba(248,113,113,.6); }
+    @keyframes ann-out { to { opacity: 0; transform: translateY(-8px); } }
+    .msg.sys { color: #86efac; font-style: italic; font-size: 12px; }
+    .msg.sys.leave { color: #fca5a5; }
     .rebuy button { background: #16a34a; color: #fff; border: 0; border-radius: 10px; padding: 10px 18px; font-weight: 700; cursor: pointer; }
 
     .panel { width: 300px; flex-shrink: 0; background: #120e20; border-left: 1px solid #2a2342; display: none; flex-direction: column; }
@@ -463,8 +494,12 @@ export class TableComponent {
   private seenChatId = signal(0);
   unread = computed(() => {
     const s = this.game.state();
-    return s ? s.chat.filter(m => m.id > this.seenChatId() && m.from !== s.youId).length : 0;
+    return s ? s.chat.filter(m => m.id > this.seenChatId() && m.from !== s.youId && !m.system).length : 0;
   });
+
+  /** "Bob joined the table" / "Bob left the table", shown over the board for a few seconds. */
+  announcements = signal<{ id: number; text: string; kind: 'join' | 'leave' }[]>([]);
+  private lastNoticeId = -1;
 
   /** Ticks 4×/sec so the turn timer bar animates smoothly. */
   private now = signal(Date.now());
@@ -590,6 +625,24 @@ export class TableComponent {
   constructor() {
     const id = setInterval(() => this.now.set(Date.now()), 250);
     inject(DestroyRef).onDestroy(() => clearInterval(id));
+
+    // Announce people joining / leaving (not the notices that were there before you arrived).
+    effect(() => {
+      const s = this.game.state();
+      if (!s) return;
+      const lastId = s.chat[s.chat.length - 1]?.id ?? 0;
+      if (this.lastNoticeId < 0) {
+        this.lastNoticeId = lastId;
+        return;
+      }
+      const fresh = s.chat.filter(m => m.system && m.id > this.lastNoticeId && m.from !== s.youId);
+      this.lastNoticeId = Math.max(this.lastNoticeId, lastId);
+      for (const m of fresh) {
+        const item = { id: m.id, text: m.text, kind: m.system! };
+        this.announcements.update(list => [...list, item].slice(-3));
+        setTimeout(() => this.announcements.update(list => list.filter(a => a.id !== item.id)), 4000);
+      }
+    });
 
     effect(() => {
       const s = this.game.state();
