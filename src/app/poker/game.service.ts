@@ -161,6 +161,7 @@ export class GameService {
 
   leave(): void {
     this.socket.emit('room:leave');
+    this.account.clearLastRoom();
     this.media.stop();
     this.roomId = null;
     this.state.set(null);

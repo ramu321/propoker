@@ -113,6 +113,7 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
     if (user) {
       user.lastRoom = { key: r.key, name: r.id, named: r.named };
       void store.updateUser(user.id, { lastRoom: user.lastRoom }).catch(() => {});
+      if (r.named) void store.touchUserRoom(user.id, r.key).catch(() => {});
     }
     // The newcomer opens WebRTC connections to everyone already connected.
     const peers = r.connectedMembers().filter(m => m.id !== member.id).map(m => m.id);
@@ -237,6 +238,30 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
     user = updated;
     if (room && memberId) room.updateProfile(memberId, { name: updated.displayName, avatar: updated.avatar, photo: updated.photo });
     ack({ ok: true, account: await accountFor(updated) });
+  });
+
+  socket.on('auth:my-rooms', async ack => {
+    if (typeof ack !== 'function') return;
+    if (!user) return ack({ error: 'Not logged in' });
+    try {
+      const rows = await store.listUserRooms(user.id, 30);
+      ack({
+        rooms: rows.map(r => {
+          const live = manager.liveInfo(r.roomKey);
+          return { roomId: r.roomName, lastAt: r.lastAt, online: live.online.length, players: live.online.slice(0, 10), playing: live.playing, paused: live.paused };
+        }),
+      });
+    } catch (err) {
+      console.error('auth:my-rooms failed', err);
+      ack({ error: 'Could not load your rooms' });
+    }
+  });
+
+  socket.on('auth:forget-room', async (roomId, ack) => {
+    if (typeof ack !== 'function') return;
+    if (!user) return ack({ ok: false });
+    await store.removeUserRoom(user.id, String(roomId ?? '').trim().toLowerCase()).catch(() => {});
+    ack({ ok: true });
   });
 
   socket.on('auth:my-hands', async ack => {

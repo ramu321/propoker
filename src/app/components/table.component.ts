@@ -78,7 +78,7 @@ export const APP_NAME = 'Poker Pros';
             <button class="me-btn" (click)="profileTab.set('profile')" title="Profile & hand history">
               @if (profiles.profile().photo) { <img [src]="profiles.profile().photo" alt="" /> } @else { {{ game.me()?.avatar ?? '🙂' }} }
             </button>
-            <button class="ib leave" (click)="game.leave()" title="Leave table">
+            <button class="ib leave" (click)="game.leave()" title="Leave table (switch room or log out)">
               <app-icon name="leave" />
             </button>
           </header>

@@ -182,6 +182,18 @@ export interface Account {
   lastRoom: { roomId: string; named: boolean } | null;
 }
 
+/** A permanent room in your "My rooms" list. */
+export interface MyRoom {
+  roomId: string;
+  /** When you last joined it (ms). */
+  lastAt: number;
+  /** People connected right now. */
+  online: number;
+  players: string[];
+  playing: boolean;
+  paused: boolean;
+}
+
 export interface DeviceInfo {
   id: string;
   device: string;
@@ -234,6 +246,10 @@ export interface ClientEvents {
   /** Sign out every other device (this one stays signed in). */
   'auth:logout-others': (ack: (res: { ok: boolean }) => void) => void;
   'auth:profile': (p: ProfileUpdate, ack: (res: { ok: true; account: Account } | { ok: false; error: string }) => void) => void;
+  /** Permanent rooms you've joined, with who's there right now. */
+  'auth:my-rooms': (ack: (res: { rooms: MyRoom[] } | { error: string }) => void) => void;
+  /** Remove a room from your "My rooms" list. */
+  'auth:forget-room': (roomId: string, ack: (res: { ok: boolean }) => void) => void;
   /** Your hands across all rooms (signed-in players). */
   'auth:my-hands': (ack: (res: { hands: StoredHand[]; youId: string } | { error: string }) => void) => void;
   /** Saved hands for a session of this room (default: the current session). */

@@ -39,6 +39,13 @@ export interface TokenRecord {
   lastUsedAt: number;
 }
 
+/** A permanent room in a player's "My rooms" list. */
+export interface UserRoom {
+  roomKey: string;
+  roomName: string;
+  lastAt: number;
+}
+
 export type UserPatch = Partial<Pick<UserRecord, 'displayName' | 'avatar' | 'photo' | 'lastRoom'>>;
 
 export interface SessionRecord {
@@ -82,6 +89,11 @@ export interface Store {
   saveStacks(roomKey: string, rows: { userId: string; chips: number }[]): Promise<void>;
   getStack(roomKey: string, userId: string): Promise<number | null>;
   clearStacks(roomKey: string): Promise<void>;
+  /** Permanent rooms a signed-in player has joined ("My rooms"), most recent first. */
+  touchUserRoom(userId: string, roomKey: string): Promise<void>;
+  listUserRooms(userId: string, limit: number): Promise<UserRoom[]>;
+  hasUserRoom(userId: string, roomKey: string): Promise<boolean>;
+  removeUserRoom(userId: string, roomKey: string): Promise<void>;
   /** Most recent hands a player took part in, across all rooms. */
   listUserHands(userId: string, limit: number): Promise<StoredHand[]>;
 
@@ -105,6 +117,31 @@ export class MemoryStore implements Store {
   protected tokens = new Map<string, TokenRecord>();
   protected stacks = new Map<string, number>(); // `${roomKey}|${userId}` -> chips
   protected live = new Map<string, { named: boolean; state: unknown; updatedAt: number }>();
+  protected userRooms = new Map<string, number>(); // `${userId}|${roomKey}` -> last joined (ms)
+
+  async touchUserRoom(userId: string, roomKey: string): Promise<void> {
+    this.userRooms.set(`${userId}|${roomKey}`, Date.now());
+    await this.persistUserRooms();
+  }
+
+  async listUserRooms(userId: string, limit: number): Promise<UserRoom[]> {
+    const out: UserRoom[] = [];
+    for (const [k, lastAt] of this.userRooms) {
+      if (!k.startsWith(`${userId}|`)) continue;
+      const roomKey = k.slice(userId.length + 1);
+      const rec = this.rooms.get(roomKey);
+      if (rec) out.push({ roomKey, roomName: rec.name, lastAt });
+    }
+    return out.sort((a, b) => b.lastAt - a.lastAt).slice(0, limit);
+  }
+
+  async hasUserRoom(userId: string, roomKey: string): Promise<boolean> {
+    return this.userRooms.has(`${userId}|${roomKey}`);
+  }
+
+  async removeUserRoom(userId: string, roomKey: string): Promise<void> {
+    if (this.userRooms.delete(`${userId}|${roomKey}`)) await this.persistUserRooms();
+  }
 
   async saveLiveState(roomKey: string, named: boolean, state: unknown): Promise<void> {
     this.live.set(roomKey, { named, state, updatedAt: Date.now() });
@@ -249,6 +286,8 @@ export class MemoryStore implements Store {
     await this.persistAllHands();
     await this.clearStacks(slug);
     await this.deleteLiveState(slug);
+    for (const k of [...this.userRooms.keys()]) if (k.endsWith(`|${slug}`)) this.userRooms.delete(k);
+    await this.persistUserRooms();
     return existed;
   }
 
@@ -293,6 +332,7 @@ export class MemoryStore implements Store {
   protected async persistTokens(): Promise<void> {}
   protected async persistStacks(): Promise<void> {}
   protected async persistLive(): Promise<void> {}
+  protected async persistUserRooms(): Promise<void> {}
 }
 
 // -------------------------------------------------------------------- file
@@ -325,6 +365,7 @@ export class FileStore extends MemoryStore {
     }
     for (const [k, v] of Object.entries(await read<Record<string, number>>('stacks.json', {}))) this.stacks.set(k, v);
     for (const [k, v] of Object.entries(await read<Record<string, { named: boolean; state: unknown; updatedAt: number }>>('live.json', {}))) this.live.set(k, v);
+    for (const [k, v] of Object.entries(await read<Record<string, number>>('user-rooms.json', {}))) this.userRooms.set(k, v);
     const handsPath = join(this.dir, 'hands.jsonl');
     if (existsSync(handsPath)) {
       for (const line of (await readFile(handsPath, 'utf8')).split('\n')) {
@@ -372,6 +413,10 @@ export class FileStore extends MemoryStore {
 
   protected override persistLive(): Promise<void> {
     return this.enqueue(() => writeFile(join(this.dir, 'live.json'), JSON.stringify(Object.fromEntries(this.live))));
+  }
+
+  protected override persistUserRooms(): Promise<void> {
+    return this.enqueue(() => writeFile(join(this.dir, 'user-rooms.json'), JSON.stringify(Object.fromEntries(this.userRooms))));
   }
 
   protected override persistAllHands(): Promise<void> {
@@ -463,6 +508,12 @@ export class PostgresStore implements Store {
         updated_at timestamptz not null default now(),
         primary key (room_key, user_id)
       );
+      create table if not exists poker_user_rooms (
+        user_id text not null,
+        room_key text not null,
+        last_at timestamptz not null default now(),
+        primary key (user_id, room_key)
+      );
     `);
   }
 
@@ -494,6 +545,7 @@ export class PostgresStore implements Store {
   async deleteRoom(slug: string): Promise<boolean> {
     await this.pool.query('delete from poker_live where room_key = $1', [slug]);
     await this.pool.query('delete from poker_stacks where room_key = $1', [slug]);
+    await this.pool.query('delete from poker_user_rooms where room_key = $1', [slug]);
     await this.pool.query('delete from poker_hands where room_key = $1', [slug]);
     await this.pool.query('delete from poker_sessions where room_key = $1', [slug]);
     const res = await this.pool.query('delete from poker_rooms where slug = $1', [slug]);
@@ -621,6 +673,33 @@ export class PostgresStore implements Store {
 
   async clearStacks(roomKey: string): Promise<void> {
     await this.pool.query('delete from poker_stacks where room_key = $1', [roomKey]);
+  }
+
+  async touchUserRoom(userId: string, roomKey: string): Promise<void> {
+    await this.pool.query(
+      `insert into poker_user_rooms (user_id, room_key, last_at) values ($1, $2, now())
+       on conflict (user_id, room_key) do update set last_at = now()`,
+      [userId, roomKey],
+    );
+  }
+
+  async listUserRooms(userId: string, limit: number): Promise<UserRoom[]> {
+    const { rows } = await this.pool.query(
+      `select u.room_key, r.name, u.last_at from poker_user_rooms u
+       join poker_rooms r on r.slug = u.room_key
+       where u.user_id = $1 order by u.last_at desc limit $2`,
+      [userId, limit],
+    );
+    return rows.map(r => ({ roomKey: r.room_key, roomName: r.name, lastAt: new Date(r.last_at).getTime() }));
+  }
+
+  async hasUserRoom(userId: string, roomKey: string): Promise<boolean> {
+    const { rows } = await this.pool.query('select 1 from poker_user_rooms where user_id = $1 and room_key = $2', [userId, roomKey]);
+    return rows.length > 0;
+  }
+
+  async removeUserRoom(userId: string, roomKey: string): Promise<void> {
+    await this.pool.query('delete from poker_user_rooms where user_id = $1 and room_key = $2', [userId, roomKey]);
   }
 
   async saveLiveState(roomKey: string, named: boolean, state: unknown): Promise<void> {

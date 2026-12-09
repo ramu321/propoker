@@ -1,6 +1,6 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { ProfileService } from './profile.service';
-import { Account, AuthResponse, DeviceInfo, ProfileUpdate, StoredHand } from './protocol';
+import { Account, AuthResponse, DeviceInfo, MyRoom, ProfileUpdate, StoredHand } from './protocol';
 import { SocketService } from './socket.service';
 
 const TOKEN_KEY = 'poker:authToken';
@@ -18,6 +18,24 @@ export class AccountService {
   readonly account = signal<Account | null>(null);
   /** True until the saved login (if any) has been checked on startup. */
   readonly restoring = signal(!!this.loadToken());
+  /** The automatic "back to your last table" happens once per page load, not every time the lobby shows. */
+  autoReturnDone = false;
+
+  /** Permanent rooms you've joined, with who's there right now. */
+  async myRooms(): Promise<MyRoom[] | null> {
+    const res = await this.socket.timeout(10000).emitWithAck('auth:my-rooms').catch(() => null);
+    return res && 'rooms' in res ? res.rooms : null;
+  }
+
+  async forgetRoom(roomId: string): Promise<void> {
+    await this.socket.timeout(10000).emitWithAck('auth:forget-room', roomId).catch(() => null);
+  }
+
+  /** Left a table on purpose: don't take them back there automatically. */
+  clearLastRoom(): void {
+    const a = this.account();
+    if (a?.lastRoom) this.account.set({ ...a, lastRoom: null });
+  }
 
   async register(username: string, password: string, displayName: string): Promise<string | null> {
     const p = this.profiles.profile();
@@ -51,6 +69,7 @@ export class AccountService {
   }
 
   logout(): void {
+    this.autoReturnDone = true;
     this.socket.emit('auth:logout');
     this.clear();
   }

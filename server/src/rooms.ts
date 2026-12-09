@@ -151,7 +151,9 @@ export class RoomManager {
 
     if (opts.token && [...room.members.values()].some(m => m.token === opts.token)) return { ok: true, room };
     // Signed-in players who have sat at this table before don't need the PIN again.
-    if (opts.userId && (await this.store.getStack(room.key, opts.userId)) !== null) return { ok: true, room };
+    if (opts.userId && ((await this.store.hasUserRoom(opts.userId, room.key)) || (await this.store.getStack(room.key, opts.userId)) !== null)) {
+      return { ok: true, room };
+    }
 
     const lockKey = `${opts.clientKey}|${key}`;
     const fail = this.failures.get(lockKey);
@@ -169,6 +171,13 @@ export class RoomManager {
     const count = (fail && !lockExpired ? fail.count : 0) + 1;
     this.failures.set(lockKey, { count, until: count >= MAX_PIN_FAILURES ? Date.now() + LOCKOUT_MS : 0 });
     return { ok: false, error: 'Wrong PIN', needsPin: true };
+  }
+
+  /** Who's at a room right now (rooms not loaded in memory are empty). */
+  liveInfo(key: string): { online: string[]; playing: boolean; paused: boolean } {
+    const r = this.rooms.get(key);
+    if (!r) return { online: [], playing: false, paused: false };
+    return { online: r.connectedMembers().map(m => m.name), playing: r.phase === 'playing', paused: r.paused };
   }
 
   /** Does a room still exist (live, or a permanent room in storage)? */

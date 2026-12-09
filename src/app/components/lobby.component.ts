@@ -1,9 +1,10 @@
-import { ChangeDetectionStrategy, Component, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { GameService } from '../poker/game.service';
 import { MediaService } from '../poker/media.service';
 import { ProfileService } from '../poker/profile.service';
 import { AccountService } from '../poker/account.service';
+import { MyRoom } from '../poker/protocol';
 import { AVATARS, ProfileComponent } from './profile.component';
 
 @Component({
@@ -32,7 +33,42 @@ import { AVATARS, ProfileComponent } from './profile.component';
               </div>
             </div>
           </div>
-          @if (returning(); as r) { <div class="returning">↩ Taking you back to <b>{{ r }}</b>…</div> }
+          @if (returning(); as r) {
+            <div class="returning">↩ Taking you back to <b>{{ r }}</b>…</div>
+          } @else {
+            <div class="myrooms">
+              <div class="mr-head">
+                <b>My rooms</b>
+                <button class="link" (click)="loadRooms()" title="Refresh">↻ Refresh</button>
+              </div>
+              @if (myRooms(); as rooms) {
+                @for (r of rooms; track r.roomId) {
+                  <div class="mr">
+                    <button class="mr-main" [disabled]="busy()" (click)="joinMine(r.roomId)">
+                      <span class="mr-top">
+                        <span class="mr-name">{{ r.roomId }}</span>
+                        <span class="mr-count" [class.on]="r.online > 0">
+                          <i class="dot"></i>{{ r.online }} online
+                        </span>
+                      </span>
+                      <span class="mr-sub">
+                        @if (r.online > 0) {
+                          {{ r.playing ? (r.paused ? 'Game paused' : 'Game in progress') : 'Waiting to start' }} · {{ r.players.join(', ') }}
+                        } @else {
+                          Nobody here · you were last here {{ ago(r.lastAt) }}
+                        }
+                      </span>
+                    </button>
+                    <button class="mr-x" title="Remove from My rooms" (click)="forget(r.roomId)">✕</button>
+                  </div>
+                } @empty {
+                  <div class="muted">Permanent rooms you join will show up here, so you can hop back in with one tap.</div>
+                }
+              } @else {
+                <div class="muted">Loading your rooms…</div>
+              }
+            </div>
+          }
         } @else if (accounts.restoring()) {
           <div class="returning">Signing you in…</div>
         } @else {
@@ -215,6 +251,23 @@ import { AVATARS, ProfileComponent } from './profile.component';
     .acct-name { font-weight: 800; color: #fff; }
     .acct-sub { font-size: 12px; color: #a99fd0; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
     .acct-sub .link { font-size: 12px; }
+    .myrooms { display: flex; flex-direction: column; gap: 8px; }
+    .mr-head { display: flex; justify-content: space-between; align-items: center; color: #fff; font-size: 14px; }
+    .mr-head .link { font-size: 12px; text-decoration: none; }
+    .mr { display: flex; gap: 6px; align-items: stretch; }
+    .mr-main { flex: 1; min-width: 0; text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 10px 12px;
+      background: #0e0b1a; border: 1px solid #3c3360; border-radius: 10px; color: #fff; cursor: pointer; }
+    .mr-main:hover:not(:disabled) { border-color: #7c4dff; background: #1d1636; }
+    .mr-main:disabled { opacity: .6; cursor: default; }
+    .mr-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .mr-name { font-weight: 800; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mr-count { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: #8b82b3; white-space: nowrap; }
+    .mr-count .dot { width: 8px; height: 8px; border-radius: 50%; background: #5b5480; display: inline-block; }
+    .mr-count.on { color: #4ade80; }
+    .mr-count.on .dot { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
+    .mr-sub { font-size: 12px; color: #a99fd0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mr-x { flex: 0 0 34px; border: 1px solid #3c3360; background: #0e0b1a; color: #8b82b3; border-radius: 10px; cursor: pointer; font-size: 13px; }
+    .mr-x:hover { color: #fca5a5; border-color: #7f1d1d; }
     .returning { text-align: center; color: #c4b5fd; font-size: 14px; padding: 6px; }
     .auth { display: flex; flex-direction: column; gap: 12px; }
     .err { color: #fca5a5; font-size: 13px; text-align: center; }
@@ -250,7 +303,37 @@ export class LobbyComponent {
   authError = signal<string | null>(null);
   /** Name of the table we're automatically returning to. */
   returning = signal<string | null>(null);
-  private autoReturnTried = false;
+  /** Signed-in players: permanent rooms they've joined (null = loading). */
+  myRooms = signal<MyRoom[] | null>(null);
+
+  async loadRooms(): Promise<void> {
+    if (!this.accounts.account()) return;
+    const rooms = await this.accounts.myRooms();
+    if (rooms) this.myRooms.set(rooms);
+    else if (this.myRooms() === null) this.myRooms.set([]);
+  }
+
+  /** One tap: join a room from "My rooms" (no PIN needed for rooms you've joined before). */
+  joinMine(roomId: string): void {
+    this.mode.set('join');
+    this.code = roomId;
+    this.pin = '';
+    void this.go();
+  }
+
+  async forget(roomId: string): Promise<void> {
+    this.myRooms.update(list => (list ?? []).filter(r => r.roomId !== roomId));
+    await this.accounts.forgetRoom(roomId);
+  }
+
+  ago(ms: number): string {
+    const s = Math.max(0, (Date.now() - ms) / 1000);
+    if (s < 90) return 'just now';
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    if (s < 86400 * 14) return `${Math.round(s / 86400)} days ago`;
+    return new Date(ms).toLocaleDateString();
+  }
 
   async doLogin(): Promise<void> {
     this.authBusy.set(true);
@@ -333,11 +416,19 @@ export class LobbyComponent {
     effect(() => {
       const restoring = this.accounts.restoring();
       const account = this.accounts.account();
-      if (!restoring && account && !this.autoReturnTried) {
-        this.autoReturnTried = true;
+      // Only once per page load: after leaving a table you stay in the lobby to pick another.
+      if (!restoring && account && !this.accounts.autoReturnDone) {
+        this.accounts.autoReturnDone = true;
         queueMicrotask(() => void this.returnToTable());
       }
     });
+    // "My rooms": load when signed in, then refresh every 10 s so the online counts stay current.
+    effect(() => {
+      if (this.accounts.account()) queueMicrotask(() => void this.loadRooms());
+      else this.myRooms.set(null);
+    });
+    const timer = setInterval(() => void this.loadRooms(), 10_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(timer));
     effect(() => {
       try { localStorage.setItem('poker:authMode', this.authMode()); } catch { /* ignore */ }
     });
