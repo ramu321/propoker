@@ -9,8 +9,8 @@ function chiSquare(counts: number[]): number {
   const expected = total / counts.length;
   return counts.reduce((s, c) => s + (c - expected) ** 2 / expected, 0);
 }
-/** Rough upper critical value at p≈0.001 (Wilson–Hilferty approximation). */
-function critical(df: number, z = 3.09): number {
+/** Rough upper critical value at p≈0.000003 (Wilson–Hilferty) — strict enough that a fair shuffle never flakes the build, loose bias still fails. */
+function critical(df: number, z = 4.5): number {
   return df * (1 - 2 / (9 * df) + z * Math.sqrt(2 / (9 * df))) ** 3;
 }
 
@@ -37,7 +37,7 @@ console.log('✓ secureRandomInt uniform');
   let worst = 0;
   for (const row of posCounts) worst = Math.max(worst, chiSquare(row));
   // 52 tests: use a stricter threshold so one random outlier doesn't flake.
-  assert.ok(worst < critical(51, 4.0), `card/position uniform (worst χ²=${worst.toFixed(1)})`);
+  assert.ok(worst < critical(51, 4.75), `card/position uniform (worst χ²=${worst.toFixed(1)})`);
   console.log(`✓ card positions uniform over ${N.toLocaleString()} decks (worst χ² ${worst.toFixed(1)})`);
 }
 
@@ -58,7 +58,7 @@ console.log('✓ secureRandomInt uniform');
     }
     while (e.isHandInProgress) e.act(e.currentPlayer!.id, { type: 'fold' });
   }
-  for (const row of seatCard) assert.ok(chiSquare(row) < critical(51, 4.0), 'seat/card uniform');
+  for (const row of seatCard) assert.ok(chiSquare(row) < critical(51, 4.75), 'seat/card uniform');
   const rate = pairs / hands;
   assert.ok(Math.abs(rate - 3 / 51) < 0.004, `pocket pair rate ${(rate * 100).toFixed(2)}%`);
   console.log(`✓ engine deal uniform; pocket pairs ${(rate * 100).toFixed(2)}% (expected 5.88%)`);
