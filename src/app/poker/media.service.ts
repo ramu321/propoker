@@ -303,14 +303,18 @@ export class MediaService {
   private async checkRelay(peerId: string, peer: Peer): Promise<void> {
     let relay = false;
     try {
-      const stats = await peer.pc.getStats();
-      stats.forEach(r => {
+      const report = await peer.pc.getStats();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const byId = new Map<string, any>();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      report.forEach((r: any) => byId.set(r.id, r));
+      for (const r of byId.values()) {
         if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') {
-          const local = stats.get(r.localCandidateId);
-          const remote = stats.get(r.remoteCandidateId);
+          const local = byId.get(r.localCandidateId);
+          const remote = byId.get(r.remoteCandidateId);
           if (local?.candidateType === 'relay' || remote?.candidateType === 'relay') relay = true;
         }
-      });
+      }
     } catch {
       /* stats are only informational */
     }

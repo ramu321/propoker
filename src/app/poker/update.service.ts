@@ -11,7 +11,9 @@ export class UpdateService {
   private socket = inject(SocketService).socket;
   /** The bundle this page is running (main-XXXXXXXX.js), so even a stale cached page knows it's old. */
   private loaded: string | null =
-    [...document.querySelectorAll('script[src]')].map(el => (el as HTMLScriptElement).src.match(/main-[A-Z0-9]+\.js/)?.[0]).find(Boolean) ?? null;
+    Array.from(document.querySelectorAll('script[src]'))
+      .map(el => (el as HTMLScriptElement).src.match(/main-[A-Z0-9]+\.js/)?.[0])
+      .find(Boolean) ?? null;
   /** A newer version of the app is on the server. */
   readonly available = signal(false);
 
