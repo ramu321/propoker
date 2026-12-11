@@ -191,7 +191,7 @@ export interface RtcSignal {
   /** Peer id (player id) of the other side. */
   peer: string;
   data:
-    | { kind: 'offer' | 'answer'; sdp: string }
+    | { kind: 'offer' | 'answer'; sdp: string; restart?: boolean }
     | { kind: 'ice'; candidate: IceCandidate };
 }
 

@@ -87,11 +87,12 @@ export class ProfileService {
   readonly profile = signal<Profile>(this.loadProfile());
   readonly history = signal<HandRecord[]>(this.loadHistory());
   /** Show a plain-English description of your current hand ("Two Pair, Kings and 7s"). On by default. */
-  readonly handHelper = signal(this.loadFlag('poker:handHelper', true));
+  // New key so everyone starts with the hand label on (some had it switched off by accident).
+  readonly handHelper = signal(this.loadFlag('poker:handHelper2', true));
 
   setHandHelper(on: boolean): void {
     this.handHelper.set(on);
-    try { localStorage.setItem('poker:handHelper', String(on)); } catch { /* ignore */ }
+    try { localStorage.setItem('poker:handHelper2', String(on)); } catch { /* ignore */ }
   }
 
   readonly stats = computed(() => computeStats(this.history()));

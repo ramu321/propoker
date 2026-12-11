@@ -2,20 +2,10 @@ import { Injectable, signal } from '@angular/core';
 import { EventKind } from './models';
 import { TableView } from './protocol';
 
-/** Words spoken for each event when voice callouts are on. */
-/** Player actions only — the flop, turn and river are not announced. */
-const CALLOUTS: Partial<Record<EventKind, string>> = {
-  fold: 'Fold',
-  call: 'Call',
-  raise: 'Raise',
-  reraise: 'Re-raise',
-  allin: 'All in',
-};
-
 export type SoundKey = EventKind | 'yourTurn';
 
 /**
- * Table sounds plus optional spoken callouts (browser speech synthesis).
+ * Table sound effects (no spoken announcements).
  *
  * Custom sound files: list them in public/sounds/sounds.json, e.g. { "raise": "raise.mp3" },
  * and put the files in public/sounds/. Any event without a file uses a built-in synthesized sound.
@@ -23,7 +13,6 @@ export type SoundKey = EventKind | 'yourTurn';
 @Injectable({ providedIn: 'root' })
 export class SoundService {
   readonly effects = signal(load('poker:sfx', true));
-  readonly voice = signal(load('poker:voice', true));
 
   private ctx: AudioContext | null = null;
   /** Decoded custom sound files, by event (several = a random variation each time). */
@@ -34,10 +23,11 @@ export class SoundService {
   private wasMyTurn = false;
   /** Log entries already handled in this tab. */
   private played = new Set<string>();
-  private lastWords = '';
-  private lastWordsAt = 0;
 
   constructor() {
+    // Spoken callouts were removed: silence anything an older version may have queued.
+    try { if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel(); } catch { /* ignore */ }
+    try { localStorage.removeItem('poker:voice'); } catch { /* ignore */ }
     // Browsers only allow audio after a user gesture; unlock on the first tap/click.
     if (typeof document !== 'undefined') {
       const unlock = () => {
@@ -52,12 +42,6 @@ export class SoundService {
   setEffects(on: boolean): void {
     this.effects.set(on);
     save('poker:sfx', on);
-  }
-
-  setVoice(on: boolean): void {
-    this.voice.set(on);
-    save('poker:voice', on);
-    if (!on) speechSynthesis?.cancel();
   }
 
   /** Called with every new table view; plays sounds for log entries we haven't seen yet. */
@@ -90,8 +74,6 @@ export class SoundService {
 
   play(kind: EventKind, mine = false): void {
     if (this.effects() && !this.playFile(kind)) this.effect(kind, mine);
-    const words = CALLOUTS[kind];
-    if (this.voice() && words) this.say(words);
   }
 
   yourTurn(): void {
@@ -273,20 +255,6 @@ export class SoundService {
       localStorage.setItem('poker:lastSound', key);
     } catch { /* ignore */ }
     return Promise.resolve(true);
-  }
-
-  private say(words: string): void {
-    if (typeof speechSynthesis === 'undefined') return;
-    // Never repeat the same word back-to-back.
-    const now = Date.now();
-    if (words === this.lastWords && now - this.lastWordsAt < 800) return;
-    this.lastWords = words;
-    this.lastWordsAt = now;
-    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(words);
-    u.rate = 1.15;
-    u.volume = 0.9;
-    speechSynthesis.speak(u);
   }
 
   private now(): number {

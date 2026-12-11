@@ -94,7 +94,8 @@ services:
       - --lt-cred-mech
       - --user=${TURN_USERNAME:-poker}:${TURN_PASSWORD:-change-me}
       - --realm=${DOMAIN}
-      - --external-ip=${PUBLIC_IP:-}
+      # Oracle/AWS-style 1:1 NAT needs "public/private" (deploy.sh fills TURN_EXTERNAL_IP in .env).
+      - --external-ip=${TURN_EXTERNAL_IP:-}
       - --min-port=49160
       - --max-port=49200
       - --no-cli

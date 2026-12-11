@@ -7,7 +7,13 @@ interface Peer {
   stream: MediaStream;
   pendingIce: RTCIceCandidateInit[];
   initiator: boolean;
+  createdAt: number;
+  /** When the link last went 'disconnected' (it often recovers by itself). */
+  disconnectedAt?: number;
 }
+
+/** How a voice/video link to one person is doing (shown in the sound menu). */
+export type LinkState = 'connecting' | 'connected' | 'relay' | 'failed';
 
 /**
  * Voice & video between players using a WebRTC mesh (every player connects to every other).
@@ -34,6 +40,14 @@ export class MediaService {
   readonly audioBlocked = signal(false);
   /** Bumped after the first tap so audio elements retry playing. */
   readonly audioUnlock = signal(0);
+  /** Link health per person. */
+  readonly links = signal<Record<string, LinkState>>({});
+
+  /** Our member id in the current room (decides who calls whom when both try at once). */
+  private myId = '';
+  /** People currently in the room with us (connected), and since when each has had no link. */
+  private wanted = new Set<string>();
+  private missingSince = new Map<string, number>();
 
   constructor() {
     this.socket.on('rtc:signal', s => void this.handleSignal(s));
@@ -46,6 +60,8 @@ export class MediaService {
         }
       });
     }
+    // Self-repair: re-call anyone we should hear but have no working link with.
+    setInterval(() => this.repair(), 4000);
     fetch('/ice-servers')
       .then(r => (r.ok ? r.json() : null))
       .then(list => list && (this.iceServers = list))
@@ -122,6 +138,8 @@ export class MediaService {
   }
 
   stop(): void {
+    this.wanted.clear();
+    this.myId = '';
     for (const id of [...this.peers.keys()]) this.closePeer(id);
     this.localStream()?.getTracks().forEach(t => t.stop());
     this.localStream.set(null);
@@ -132,10 +150,53 @@ export class MediaService {
   // -------------------------------------------------------- peer handling
 
   /** Called right after (re)joining a room: we initiate a call to everyone already there. */
-  connectTo(peerIds: string[]): void {
+  connectTo(peerIds: string[], myId = this.myId): void {
+    this.myId = myId;
     for (const id of [...this.peers.keys()]) this.closePeer(id);
+    this.missingSince.clear();
     for (const id of peerIds) void this.call(id);
     this.announce();
+  }
+
+  /** Keep the call list in step with who's in the room (called on every table update). */
+  sync(myId: string, connectedIds: string[]): void {
+    this.myId = myId;
+    this.wanted = new Set(connectedIds.filter(id => id !== myId));
+    for (const id of [...this.peers.keys()]) if (!this.wanted.has(id)) this.closePeer(id);
+  }
+
+  /**
+   * Every few seconds: if a link to someone is missing, failed, or stuck connecting, call them
+   * again. Only one side of each pair does this (the one with the smaller id), so the two
+   * browsers never call each other at the same moment.
+   */
+  private repair(): void {
+    if (!this.myId) return;
+    const now = Date.now();
+    for (const id of this.wanted) {
+      const peer = this.peers.get(id);
+      const st = peer?.pc.connectionState;
+      const broken = !peer
+        || st === 'failed' || st === 'closed'
+        || (st === 'disconnected' && now - (peer.disconnectedAt ?? now) > 8000)
+        || ((st === 'new' || st === 'connecting') && now - peer.createdAt > 20000);
+      if (!broken) {
+        this.missingSince.delete(id);
+        continue;
+      }
+      const since = this.missingSince.get(id) ?? now;
+      this.missingSince.set(id, since);
+      // Give the other side's own call a moment to arrive before stepping in.
+      if (this.myId < id && now - since >= 6000) {
+        this.missingSince.set(id, now);
+        void this.call(id);
+      }
+    }
+  }
+
+  /** Tear down every link and call everyone again (the "Reconnect voice" button). */
+  reconnectAll(): void {
+    for (const id of this.wanted) void this.call(id);
   }
 
   private async call(peerId: string): Promise<void> {
@@ -151,7 +212,8 @@ export class MediaService {
   private createPeer(peerId: string, initiator: boolean): Peer {
     this.closePeer(peerId);
     const pc = new RTCPeerConnection({ iceServers: this.iceServers });
-    const peer: Peer = { pc, stream: new MediaStream(), pendingIce: this.earlyIce.get(peerId) ?? [], initiator };
+    const peer: Peer = { pc, stream: new MediaStream(), pendingIce: this.earlyIce.get(peerId) ?? [], initiator, createdAt: Date.now() };
+    this.setLink(peerId, 'connecting');
     this.earlyIce.delete(peerId);
     this.peers.set(peerId, peer);
 
@@ -163,9 +225,19 @@ export class MediaService {
       this.remoteStreams.update(m => ({ ...m, [peerId]: peer.stream }));
     };
     pc.onconnectionstatechange = () => {
-      // If the connection dies (network change, etc.) the original caller simply calls again.
-      if (pc.connectionState === 'failed' && peer.initiator && this.peers.get(peerId) === peer) {
-        void this.call(peerId);
+      if (this.peers.get(peerId) !== peer) return;
+      const st = pc.connectionState;
+      if (st === 'connected') {
+        peer.disconnectedAt = undefined;
+        void this.checkRelay(peerId, peer);
+      } else if (st === 'disconnected') {
+        peer.disconnectedAt = Date.now();
+      } else if (st === 'failed') {
+        this.setLink(peerId, 'failed');
+        // Try an ICE restart right away (cheap); repair() re-calls if that doesn't help.
+        if (peer.initiator) void this.restartIce(peerId, peer);
+      } else if (st === 'connecting' || st === 'new') {
+        this.setLink(peerId, 'connecting');
       }
     };
     return peer;
@@ -174,7 +246,18 @@ export class MediaService {
   private async handleSignal({ peer: peerId, data }: RtcSignal): Promise<void> {
     try {
       if (data.kind === 'offer') {
-        // A fresh offer always means a fresh session from that peer.
+        const mine = this.peers.get(peerId);
+        // ICE restart on a link that's already set up: answer on the same connection.
+        if (mine && data.restart && mine.pc.signalingState === 'stable' && mine.pc.remoteDescription) {
+          await mine.pc.setRemoteDescription({ type: 'offer', sdp: data.sdp });
+          const answer = await mine.pc.createAnswer();
+          await mine.pc.setLocalDescription(answer);
+          this.send(peerId, { kind: 'answer', sdp: answer.sdp! });
+          return;
+        }
+        // Both of us called at the same moment: the one with the bigger id keeps its own call.
+        if (mine?.pc.signalingState === 'have-local-offer' && this.myId > peerId) return;
+        // Otherwise a fresh offer means a fresh session from that peer.
         const peer = this.createPeer(peerId, false);
         await peer.pc.setRemoteDescription({ type: 'offer', sdp: data.sdp });
         for (const t of peer.pc.getTransceivers()) t.direction = 'sendrecv';
@@ -205,6 +288,42 @@ export class MediaService {
     }
   }
 
+  private async restartIce(peerId: string, peer: Peer): Promise<void> {
+    try {
+      if (peer.pc.signalingState !== 'stable') return;
+      const offer = await peer.pc.createOffer({ iceRestart: true });
+      await peer.pc.setLocalDescription(offer);
+      this.send(peerId, { kind: 'offer', sdp: offer.sdp!, restart: true });
+    } catch {
+      /* repair() will re-call */
+    }
+  }
+
+  /** Connected: note whether it goes direct or through the relay (TURN). */
+  private async checkRelay(peerId: string, peer: Peer): Promise<void> {
+    let relay = false;
+    try {
+      const stats = await peer.pc.getStats();
+      stats.forEach(r => {
+        if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') {
+          const local = stats.get(r.localCandidateId);
+          const remote = stats.get(r.remoteCandidateId);
+          if (local?.candidateType === 'relay' || remote?.candidateType === 'relay') relay = true;
+        }
+      });
+    } catch {
+      /* stats are only informational */
+    }
+    if (this.peers.get(peerId) === peer) this.setLink(peerId, relay ? 'relay' : 'connected');
+  }
+
+  private setLink(peerId: string, state: LinkState | null): void {
+    this.links.update(m => {
+      const { [peerId]: _, ...rest } = m;
+      return state ? { ...rest, [peerId]: state } : rest;
+    });
+  }
+
   private async flushIce(peer: Peer): Promise<void> {
     for (const c of peer.pendingIce.splice(0)) {
       await peer.pc.addIceCandidate(c).catch(() => {});
@@ -230,6 +349,7 @@ export class MediaService {
     peer.pc.onconnectionstatechange = null;
     peer.pc.close();
     this.peers.delete(peerId);
+    this.setLink(peerId, null);
     this.remoteStreams.update(m => {
       const { [peerId]: _, ...rest } = m;
       return rest;

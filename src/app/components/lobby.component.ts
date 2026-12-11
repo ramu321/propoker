@@ -190,8 +190,8 @@ import { AVATARS, ProfileComponent } from './profile.component';
         }
 
         <div class="row checks">
+          <label class="check" title="Voice is always on so the table can talk — you can mute any time at the table"><input type="checkbox" checked disabled /> Microphone (required)</label>
           <label class="check"><input type="checkbox" [(ngModel)]="useCam" /> Camera</label>
-          <label class="check"><input type="checkbox" [(ngModel)]="useMic" /> Microphone</label>
           @if (mode() === 'join') {
             <label class="check" title="Come in without a seat — sit down any time"><input type="checkbox" [(ngModel)]="justWatch" /> Just watch</label>
           }
@@ -295,8 +295,10 @@ export class LobbyComponent {
   blindLevel = 0; // $1 / $2
   buyIn = 1000;
   turnSeconds = 30;
-  useCam = localStorage.getItem('poker:useCam') !== 'false';
-  useMic = localStorage.getItem('poker:useMic') !== 'false';
+  /** Video is off unless you tick it (you can turn it on at the table too). */
+  useCam = false;
+  /** Voice is required: everyone joins with their microphone. */
+  readonly useMic = true;
   /** Join without taking a seat. */
   justWatch = false;
 
@@ -487,10 +489,6 @@ export class LobbyComponent {
 
   async go(): Promise<void> {
     this.busy.set(true);
-    try {
-      localStorage.setItem('poker:useCam', String(this.useCam));
-      localStorage.setItem('poker:useMic', String(this.useMic));
-    } catch { /* ignore */ }
     if (!this.accounts.account()) this.profiles.save({ ...this.profiles.profile(), name: this.name.trim(), avatar: this.avatar });
     // Ask for camera/mic first so the stream is ready when calls start.
     if (this.useCam || this.useMic) await this.media.start(this.useCam, this.useMic);

@@ -1,4 +1,5 @@
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
 import { Server, Socket } from 'socket.io';
@@ -21,11 +22,42 @@ const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
 };
 
+/**
+ * Version of the app being served: a fingerprint of index.html (it names the hashed bundles, so
+ * it changes with every build). Browsers compare it to spot a new deployment.
+ */
+function appVersion(): string {
+  try {
+    const html = readFileSync(join(STATIC_DIR, 'index.html'), 'utf8');
+    // The main bundle's hashed name identifies the build; the page that loaded it can check itself.
+    return html.match(/main-[A-Z0-9]+\.js/)?.[0] ?? createHash('sha1').update(html).digest('hex').slice(0, 12);
+  } catch {
+    return 'dev';
+  }
+}
+const APP_VERSION = appVersion();
+
+/**
+ * Caching: index.html must never be cached (otherwise browsers keep loading the old app after a
+ * deployment); the hashed bundles (main-AB12CD34.js) never change, so they can be cached forever.
+ */
+function cacheHeader(file: string): string {
+  const name = file.split(/[\\/]/).pop() ?? '';
+  if (name.endsWith('.html')) return 'no-cache, no-store, must-revalidate';
+  if (/-[A-Z0-9]{8}\.(js|css)$/.test(name)) return 'public, max-age=31536000, immutable';
+  return 'public, max-age=3600';
+}
+
 const http = createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
   if (url.pathname === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, rooms: manager?.rooms.size ?? 0 }));
+    return;
+  }
+  if (url.pathname === '/version') {
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ version: APP_VERSION }));
     return;
   }
   if (url.pathname === '/ice-servers') {
@@ -49,7 +81,7 @@ const http = createServer((req, res) => {
     }
     file = join(STATIC_DIR, 'index.html'); // SPA fallback
   }
-  res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
+  res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': cacheHeader(file) });
   createReadStream(file).pipe(res);
 });
 

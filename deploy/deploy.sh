@@ -13,6 +13,17 @@ COMPOSE="docker compose"
 docker info >/dev/null 2>&1 || COMPOSE="sudo docker compose"
 PROFILE=""
 grep -q '^TURN_URL=turn:' .env 2>/dev/null && PROFILE="--profile turn"
+
+# TURN relay behind the cloud's 1:1 NAT: it must know "public IP/private IP" or relayed voice fails.
+if [ -n "$PROFILE" ] && ! grep -q '^TURN_EXTERNAL_IP=' .env; then
+  PUB=$(grep '^PUBLIC_IP=' .env | cut -d= -f2- || true)
+  [ -z "$PUB" ] && PUB=$(curl -fsS https://ifconfig.me || true)
+  PRIV=$(hostname -I 2>/dev/null | awk '{print $1}')
+  if [ -n "$PUB" ]; then
+    echo "TURN_EXTERNAL_IP=$PUB${PRIV:+/$PRIV}" >> .env
+    echo "♠ TURN relay address set to $PUB${PRIV:+/$PRIV}"
+  fi
+fi
 $COMPOSE $PROFILE up -d --build --remove-orphans
 $COMPOSE ps
 

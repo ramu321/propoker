@@ -48,6 +48,11 @@ export class GameService {
     this.socket.on('room:state', view => {
       this.state.set(view);
       this.receivedAt.set(Date.now());
+      // Everyone connected in the room (seated or watching) should be on the voice call.
+      this.media.sync(view.youId, [
+        ...view.players.filter(p => p.connected).map(p => p.id),
+        ...view.spectators.filter(w => w.connected).map(w => w.id),
+      ]);
       this.sound.onView(view);
       this.profiles.onView(view);
     });
@@ -120,7 +125,7 @@ export class GameService {
     this.named = res.named;
     this.save(res.roomId, { token: res.token, name, avatar });
     history.replaceState(null, '', res.named ? `/${encodeURIComponent(res.roomId)}` : `/?room=${res.roomId}`);
-    this.media.connectTo(res.peers);
+    this.media.connectTo(res.peers, res.playerId);
     return true;
   }
 

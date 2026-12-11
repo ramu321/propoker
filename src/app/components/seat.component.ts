@@ -51,7 +51,7 @@ import { IconComponent } from './icon.component';
       @if (isWinner()) {
         <!-- the trophy above the seat names the hand -->
       } @else if (helperText()) {
-        <div class="helper" title="Your current best hand">💡 {{ helperText() }}</div>
+        <div class="helper" [class.other]="!isMe()" [title]="isMe() ? 'Your current best hand' : 'Their hand'">{{ isMe() ? '💡 ' : '' }}{{ helperText() }}</div>
       }
     </div>
   `,
@@ -116,6 +116,7 @@ import { IconComponent } from './icon.component';
       background: rgba(12,9,26,.92); color: #ffe08a; border: 1px solid rgba(255,213,74,.5);
       font-size: clamp(11px, calc(var(--seat-w, 110px) * .11), 15px); font-weight: 800; padding: 3px 10px; border-radius: 999px;
     }
+    .helper.other { color: #fff; border-color: rgba(255,255,255,.35); }
     .hand-name { position: absolute; top: -20px; background: #4ade80; color: #062; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 8px; white-space: nowrap; }
   `],
 })

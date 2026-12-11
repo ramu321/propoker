@@ -55,13 +55,19 @@ export const APP_NAME = 'Poker Pros';
               <app-icon name="settings" />
             </button>
             <div class="sound-wrap">
-              <button class="ib" [class.off]="!sound.effects() && !sound.voice()" (click)="soundMenu.set(!soundMenu())" title="Sound & display">
-                <app-icon name="speaker" [off]="!sound.effects() && !sound.voice()" />
+              <button class="ib" [class.off]="!sound.effects()" (click)="soundMenu.set(!soundMenu())" title="Sound, voice check & display">
+                <app-icon name="speaker" [off]="!sound.effects()" />
               </button>
               @if (soundMenu()) {
                 <div class="menu" (click)="$event.stopPropagation()">
                   <label><input type="checkbox" [checked]="sound.effects()" (change)="sound.setEffects(!sound.effects())" /> Sound effects</label>
-                  <label><input type="checkbox" [checked]="sound.voice()" (change)="sound.setVoice(!sound.voice())" /> Voice callouts</label>
+                  <div class="vc">
+                    <div class="vc-head">Voice connections</div>
+                    @for (l of voiceLinks(); track l.id) {
+                      <div class="vc-row"><span>{{ l.name }}</span><b [class]="'vc-' + l.state">{{ l.label }}</b></div>
+                    } @empty { <div class="vc-row"><span>Nobody else here yet</span></div> }
+                    <button class="vc-btn" (click)="media.reconnectAll(); soundMenu.set(false)">Reconnect voice</button>
+                  </div>
                   <label><input type="checkbox" [checked]="profiles.handHelper()" (change)="profiles.setHandHelper(!profiles.handHelper())" /> Explain my hand</label>
                   <button class="test" (click)="sound.play('reraise')">▶ Test</button>
                 </div>
@@ -208,7 +214,7 @@ export const APP_NAME = 'Poker Pros';
                   [winnerCards]="seat.winner ? seat.winner.bestCards : null"
                   [winnerAmount]="seat.winner?.amount ?? null"
                   [winnerHandName]="seat.winner?.handName || null"
-                  [helperText]="seat.player.id === s.youId ? myHand() : null" />
+                  [helperText]="seat.player.id === s.youId ? myHand() : shownHand(seat.player)" />
                 @if (seat.player.bet > 0) {
                   <div class="bet" [style.left.%]="seat.bx" [style.top.%]="seat.by">
                     <span class="chip"></span>\${{ seat.player.bet.toLocaleString() }}
@@ -492,6 +498,14 @@ export const APP_NAME = 'Poker Pros';
     .watcher.me .w-tile { border-color: #7c4dff; }
     .w-tile img, .w-tile app-video-tile { width: 100%; height: 100%; object-fit: cover; }
     .w-mute { position: absolute; top: 2px; left: 2px; --icon-bg: #dc2626; background: #dc2626; color: #fff; border-radius: 50%; width: 18px; height: 18px; display: grid; place-items: center; font-size: 10px; font-style: normal; }
+    .vc { border-top: 1px solid #3c3360; margin-top: 4px; padding-top: 8px; display: flex; flex-direction: column; gap: 4px; min-width: 210px; }
+    .vc-head { color: #a99fd0; font-size: 11px; font-weight: 800; text-transform: uppercase; }
+    .vc-row { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: #e8e4ff; }
+    .vc-row b { font-size: 12px; }
+    .vc-connected, .vc-relay { color: #4ade80; }
+    .vc-connecting { color: #fcd34d; }
+    .vc-failed { color: #f87171; }
+    .vc-btn { margin-top: 4px; background: #3c3360; border: 0; color: #fff; border-radius: 8px; padding: 7px; font-weight: 700; cursor: pointer; }
     .w-line { color: #fcd34d; font-size: 10px; font-weight: 700; }
     .seat-btn { border: 1px solid #4b4175; background: #2c2547; color: #fff; font: 700 13px system-ui; padding: 7px 12px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
     .seat-btn:hover:not(:disabled) { filter: brightness(1.2); }
@@ -718,15 +732,41 @@ export class TableComponent {
     return id ? `now: ${findTheme(id).name}` : 'holidays';
   }
 
-  /** Plain-English description of your current hand, when the hand helper is on. */
+  /** Plain-English description of your current best hand (One Pair, Two Pair, Full House…). */
   myHand = computed(() => {
     const s = this.game.state();
     const me = this.game.me();
     if (!s || !me || !this.profiles.handHelper() || s.phase !== 'playing' || me.folded) return null;
     const cards = me.holeCards.filter((c): c is Card => !!c);
     if (cards.length < 2) return null;
-    const d = describeHand([...cards, ...s.board]);
+    // Cards dealt only for show after everyone folded don't count.
+    const board = s.runOutFrom >= 0 ? s.board.slice(0, s.runOutFrom) : s.board;
+    const d = describeHand([...cards, ...board]);
     return d ? `${d.name} · ${d.detail}` : null;
+  });
+
+  /** Other players: once their cards are face up (showdown or "show cards"), label their hand too. */
+  shownHand(p: { id: string; holeCards: (Card | null)[]; folded: boolean }): string | null {
+    const s = this.game.state();
+    if (!s || s.phase !== 'playing') return null;
+    const cards = p.holeCards.filter((c): c is Card => !!c);
+    if (cards.length < 2) return null;
+    const board = s.runOutFrom >= 0 ? s.board.slice(0, s.runOutFrom) : s.board;
+    const d = describeHand([...cards, ...board]);
+    return d ? d.name : null;
+  }
+
+  /** Voice link to each person, for the sound menu. */
+  voiceLinks = computed(() => {
+    const s = this.game.state();
+    if (!s) return [];
+    const links = this.media.links();
+    const people = [...s.players.filter(p => p.connected), ...s.spectators.filter(w => w.connected)].filter(p => p.id !== s.youId);
+    const label = { connecting: 'Connecting…', connected: 'Connected', relay: 'Connected (relay)', failed: 'Not connected' } as const;
+    return people.map(p => {
+      const state = links[p.id] ?? 'failed';
+      return { id: p.id, name: p.name, state, label: label[state] };
+    });
   });
 
   inviteLinkText(): string {
