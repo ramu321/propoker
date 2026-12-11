@@ -8,3 +8,4 @@ server/data
 backups
 .env
 *.log
+.github

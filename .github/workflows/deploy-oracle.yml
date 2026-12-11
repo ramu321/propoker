@@ -33,7 +33,7 @@ jobs:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
     steps:
@@ -47,5 +47,5 @@ jobs:
           host: ${{ secrets.ORACLE_HOST }}
           username: ${{ secrets.ORACLE_USER }}
           key: ${{ secrets.ORACLE_SSH_KEY }}
-          command_timeout: 15m
+          command_timeout: 40m
           script: /opt/propoker/deploy/deploy.sh
