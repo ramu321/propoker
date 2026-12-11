@@ -53,7 +53,10 @@ export interface RoomSnapshot {
   lastSavedHand: number;
   pendingHand: StoredHand | null;
   shown: string[];
-  members: { id: string; userId?: string; token: string; name: string; avatar: string; seated?: boolean; pendingChips?: number }[];
+  members: {
+    id: string; userId?: string; token: string; name: string; avatar: string;
+    seated?: boolean; pendingChips?: number; wantsSeat?: boolean; standPending?: boolean;
+  }[];
   ledger?: [string, LedgerEntry][];
   engine: EngineSnapshot;
   turnFor: string | null;
@@ -96,6 +99,10 @@ interface Member {
   id: string;
   /** Has one of the 10 seats (others watch until a seat opens). */
   seated: boolean;
+  /** Watching but wants a seat: sits down automatically when one opens (in join order). */
+  wantsSeat: boolean;
+  /** Asked to stand up during a hand they're still playing: done when the hand ends. */
+  standPending?: boolean;
   /** Saved chips to sit down with once a seat opens. */
   pendingChips?: number;
   /** Account id for signed-in players. */
@@ -190,12 +197,16 @@ export class Room {
    */
   join(
     socketId: string, name: string, avatar: string, token?: string, photo?: string | null,
-    opts: { userId?: string; chips?: number | null } = {},
+    opts: { userId?: string; chips?: number | null; watch?: boolean } = {},
   ): Member | null {
     this.lastActivity = Date.now();
     const members = [...this.members.values()];
+    const wanted = sanitizeName(name).toLowerCase();
     const existing = (opts.userId && members.find(m => m.userId === opts.userId))
-      || (token ? members.find(m => m.token === token) : undefined);
+      || (token ? members.find(m => m.token === token) : undefined)
+      // A guest coming back under the same name (e.g. switched from computer to phone) while
+      // their old connection is gone gets their old seat back instead of a second buy-in.
+      || (!opts.userId ? members.find(m => !m.userId && !m.socketId && m.name.toLowerCase() === wanted) : undefined);
 
     if (existing) {
       clearTimeout(existing.dropTimer);
@@ -220,12 +231,19 @@ export class Room {
     }
     if (this.members.size >= MAX_MEMBERS) return null;
 
+    // Two different people with the same name: the newcomer gets "Name 2" so their money stays separate.
+    let uniqueName = sanitizeName(name);
+    if (!opts.userId) {
+      const taken = new Set(members.map(m => m.name.toLowerCase()));
+      for (let n = 2; taken.has(uniqueName.toLowerCase()); n++) uniqueName = sanitizeName(`${sanitizeName(name).slice(0, 17)} ${n}`);
+    }
     const member: Member = {
       id: randomUUID(),
       seated: false,
+      wantsSeat: !opts.watch,
       userId: opts.userId,
       token: randomBytes(16).toString('hex'),
-      name: sanitizeName(name),
+      name: uniqueName,
       avatar: sanitizeAvatar(avatar),
       photo: sanitizePhoto(photo),
       socketId,
@@ -234,8 +252,22 @@ export class Room {
     this.members.set(member.id, member);
     if (!this.hostId) this.hostId = member.id;
     const chips = typeof opts.chips === 'number' && opts.chips >= 0 ? opts.chips : undefined;
-    if (this.engine.seatedCount < MAX_PLAYERS) {
-      this.seat(member, chips, false);
+    // Signed in now but played as a guest earlier this session: keep one money row.
+    if (opts.userId) {
+      const guestKey = `n:${member.name.toLowerCase()}`;
+      const guest = this.ledger.get(guestKey);
+      const stillSeated = members.some(m => !m.userId && m.name.toLowerCase() === member.name.toLowerCase());
+      if (guest && !stillSeated && !this.ledger.has(`u:${opts.userId}`)) {
+        this.ledger.delete(guestKey);
+        this.ledger.set(`u:${opts.userId}`, guest);
+      }
+    }
+    if (opts.watch) {
+      member.pendingChips = chips;
+      this.addLog(`${member.name} is watching`);
+      this.notice(member, 'join', `👀 ${member.name} joined to watch`);
+    } else if (this.engine.seatedCount < MAX_PLAYERS) {
+      this.seat(member, chips, 'join');
     } else {
       member.pendingChips = chips;
       const place = [...this.members.values()].filter(m => !m.seated).length;
@@ -256,7 +288,7 @@ export class Room {
    * Give someone a seat. Chips: their saved stack (signed in), or what they left with earlier
    * this session, or a fresh buy-in.
    */
-  private seat(m: Member, saved: number | undefined, fromLine: boolean): void {
+  private seat(m: Member, saved: number | undefined, how: 'join' | 'line' | 'sit'): void {
     const key = this.ledgerKey(m);
     let entry = this.ledger.get(key);
     let chips: number;
@@ -279,10 +311,13 @@ export class Room {
     entry.leftWith = null;
     this.ledger.set(key, entry);
     m.seated = true;
+    m.wantsSeat = true;
+    m.standPending = false;
     m.pendingChips = undefined;
     this.engine.addPlayer({ id: m.id, name: m.name, avatar: m.avatar }, chips);
     this.addLog(returning ? `${m.name} is back with $${chips}` : `${m.name} sits down with $${chips}`);
-    const verb = fromLine ? `🪑 ${m.name} took a seat` : returning ? `👋 ${m.name} is back` : `👋 ${m.name} joined the table`;
+    const verb = how === 'line' ? `🪑 ${m.name} took a seat` : how === 'sit' ? `🪑 ${m.name} sat down`
+      : returning ? `👋 ${m.name} is back` : `👋 ${m.name} joined the table`;
     this.notice(m, 'join', returning
       ? `${verb} with ${money(chips)} · bought in ${money(entry.buyIn)} so far`
       : `${verb} · buy-in ${money(chips)}${entry.buyIn > chips ? ` (total ${money(entry.buyIn)})` : ''}`);
@@ -292,10 +327,73 @@ export class Room {
   /** A seat opened up: the next person in line sits down. */
   private seatFromLine(): void {
     while (this.engine.seatedCount < MAX_PLAYERS) {
-      const next = [...this.members.values()].find(m => !m.seated && m.socketId);
+      const next = [...this.members.values()].find(m => !m.seated && m.wantsSeat && m.socketId);
       if (!next) return;
-      this.seat(next, next.pendingChips, true);
+      this.seat(next, next.pendingChips, 'line');
     }
+  }
+
+  /** A watcher takes a seat now, or joins the line if the table is full. */
+  sitDown(memberId: string): string | null {
+    const m = this.members.get(memberId);
+    if (!m) return 'Not at this table';
+    if (m.seated) {
+      if (m.standPending) {
+        m.standPending = false; // changed their mind
+        this.broadcast();
+      }
+      return null;
+    }
+    m.wantsSeat = true;
+    if (this.engine.seatedCount < MAX_PLAYERS) {
+      this.seat(m, m.pendingChips, 'sit');
+    } else {
+      this.notice(m, 'join', `🪑 ${m.name} is waiting for a seat`);
+    }
+    this.afterEngineChange();
+    return null;
+  }
+
+  /** Leave your seat but stay to watch (chips are kept for when you sit down again). */
+  standUp(memberId: string): string | null {
+    const m = this.members.get(memberId);
+    if (!m) return 'Not at this table';
+    if (!m.seated) {
+      m.wantsSeat = false; // leave the line
+      this.broadcast();
+      return null;
+    }
+    const p = this.engine.find(memberId);
+    if (this.engine.isHandInProgress && p && !p.folded && p.holeCards.length) {
+      m.standPending = true; // finish this hand first
+      this.addLog(`${m.name} will stand up after this hand`);
+      this.broadcast();
+      return null;
+    }
+    this.doStand(m);
+    this.afterEngineChange();
+    return null;
+  }
+
+  private doStand(m: Member): void {
+    this.saveStacks([m]);
+    const chips = this.engine.find(m.id)?.chips ?? 0;
+    const entry = this.ledger.get(this.ledgerKey(m));
+    if (entry) entry.leftWith = chips;
+    if (this.engine.isHandInProgress) this.leftChips.set(m.id, chips);
+    this.engine.removePlayer(m.id);
+    m.seated = false;
+    m.wantsSeat = false;
+    m.standPending = false;
+    this.addLog(`${m.name} stood up with $${chips}`);
+    this.notice(m, 'leave', `🧍 ${m.name} stood up to watch · has ${money(chips)}`);
+    this.seatFromLine();
+  }
+
+  /** Stand-ups that were waiting for the hand to finish. */
+  private applyPendingStands(): void {
+    if (this.engine.isHandInProgress) return;
+    for (const m of this.members.values()) if (m.seated && m.standPending) this.doStand(m);
   }
 
   /** Remember signed-in players' chip counts so they get them back later (even after a restart). */
@@ -343,7 +441,14 @@ export class Room {
     } else {
       this.members.delete(memberId);
       this.addLog(`${m.name} stopped watching`);
-      this.notice(m, 'leave', `🚪 ${m.name} stopped watching`);
+      const entry = this.ledger.get(this.ledgerKey(m));
+      if (entry && entry.leftWith !== null) {
+        const diff = entry.leftWith - entry.buyIn;
+        const result = diff > 0 ? `up ${money(diff)} 📈` : diff < 0 ? `down ${money(-diff)} 📉` : 'broke even';
+        this.notice(m, 'leave', `🚪 ${m.name} left · leaves with ${money(entry.leftWith)} · bought in ${money(entry.buyIn)} · ${result}`);
+      } else {
+        this.notice(m, 'leave', `🚪 ${m.name} stopped watching`);
+      }
     }
     this.transport.peerLeft(this.key, memberId);
     if (this.hostId === memberId) this.hostId = this.connectedMembers()[0]?.id ?? [...this.members.keys()][0] ?? '';
@@ -567,6 +672,7 @@ export class Room {
   private afterEngineChange(): void {
     this.lastActivity = Date.now();
     this.maybeSaveHand();
+    this.applyPendingStands();
     this.armTurnTimer();
     this.maybeStartNextHand();
     this.broadcast();
@@ -858,6 +964,7 @@ export class Room {
       // Photos and live connections aren't saved; players resend them when they reconnect.
       members: [...this.members.values()].map(m => ({
         id: m.id, userId: m.userId, token: m.token, name: m.name, avatar: m.avatar, seated: m.seated, pendingChips: m.pendingChips,
+        wantsSeat: m.wantsSeat, standPending: m.standPending,
       })),
       ledger: [...this.ledger.entries()],
       engine: this.engine.toSnapshot(),
@@ -887,7 +994,8 @@ export class Room {
     r.shown = new Set(snap.shown ?? []);
     r.ledger = new Map(snap.ledger ?? []);
     for (const m of snap.members) {
-      const member: Member = { ...m, seated: m.seated ?? !!r.engine.find(m.id), photo: null, socketId: null, media: { mic: false, cam: false } };
+      const seated = m.seated ?? !!r.engine.find(m.id);
+      const member: Member = { ...m, seated, wantsSeat: m.wantsSeat ?? seated, photo: null, socketId: null, media: { mic: false, cam: false } };
       member.dropTimer = setTimeout(() => r.leave(member.id), Math.max(timing.disconnectGraceMs, RESTORE_GRACE_MS));
       r.members.set(member.id, member);
     }
@@ -961,8 +1069,9 @@ export class Room {
       nextHandInMs: this.nextHandAt && !this.paused ? Math.max(0, this.nextHandAt - Date.now()) : null,
       runOutFrom: e.runOutFrom,
       spectators: [...this.members.values()].filter(m => !m.seated).map((m): Spectator => ({
-        id: m.id, name: m.name, avatar: m.avatar, connected: !!m.socketId, mic: m.media.mic, cam: m.media.cam,
+        id: m.id, name: m.name, avatar: m.avatar, connected: !!m.socketId, mic: m.media.mic, cam: m.media.cam, waiting: m.wantsSeat,
       })),
+      youStandPending: !!this.members.get(viewerId)?.standPending,
       ledger: this.ledgerRows(),
     };
   }

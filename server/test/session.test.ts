@@ -98,6 +98,73 @@ async function main() {
     room.dispose();
   }
 
+  // ---- same person switches device (guest, same name): one buy-in, same seat
+  {
+    const { room, views } = makeRoom();
+    room.join('sA', 'Alice', '');
+    const p1 = room.join('sP', 'Praveen', '')!;
+    room.engine.find(p1.id)!.chips = 1220;
+    room.disconnect(p1.id, 'sP');                       // closes the laptop…
+    const p2 = room.join('sPhone', 'praveen', '')!;     // …opens it on the phone
+    assert.equal(p2.id, p1.id, 'same seat back');
+    assert.equal(room.engine.find(p2.id)!.chips, 1220);
+    const row = views.get('sA')!.ledger.find(r => r.name.toLowerCase() === 'praveen')!;
+    assert.deepEqual([row.buyIn, row.chips], [1000, 1220], 'still one $1,000 buy-in, in profit');
+    // Someone else with the same name while Praveen is online gets "Praveen 2".
+    const other = room.join('sX', 'Praveen', '')!;
+    assert.equal(other.name, 'Praveen 2');
+    console.log('✓ switching devices keeps one buy-in; same-name strangers kept apart');
+    room.dispose();
+  }
+
+  // ---- guest then signs in: one money row
+  {
+    const { room, views } = makeRoom();
+    room.join('sA', 'Alice', '');
+    const g = room.join('sG', 'Ravi', '')!;
+    room.engine.find(g.id)!.chips = 1500;
+    room.leave(g.id);
+    room.join('sU', 'Ravi', '', undefined, null, { userId: 'user-ravi' });
+    const rows = views.get('sA')!.ledger.filter(r => r.name === 'Ravi');
+    assert.equal(rows.length, 1);
+    assert.deepEqual([rows[0].buyIn, rows[0].chips], [1000, 1500]);
+    console.log('✓ guest → signed in keeps one ledger row');
+    room.dispose();
+  }
+
+  // ---- stand up / sit down / join to watch
+  {
+    const { room, views } = makeRoom({ nextHandDelayMs: 10_000 });
+    const a = room.join('sA', 'A', '')!;
+    const b = room.join('sB', 'B', '')!;
+    const c = room.join('sC', 'C', '')!;
+    const w = room.join('sW', 'W', '', undefined, null, { watch: true })!;
+    assert.ok(!room.engine.find(w.id), 'joined to watch');
+    assert.deepEqual(views.get('sA')!.spectators.map(s => [s.name, s.waiting]), [['W', false]]);
+
+    room.start(a.id);
+    // C stands up mid-hand while still holding cards → after the hand.
+    room.standUp(c.id);
+    assert.ok(room.engine.find(c.id), 'still seated during the hand');
+    assert.equal(views.get('sC')!.youStandPending, true);
+    room.engine.find(c.id)!.chips += 0;
+    while (room.engine.isHandInProgress) room.act(room.engine.currentPlayer!.id, { type: 'fold' });
+    assert.ok(!room.engine.find(c.id), 'stood up when the hand ended');
+    const chipsC = views.get('sA')!.ledger.find(r => r.name === 'C')!.chips;
+    assert.ok(views.get('sA')!.spectators.some(s => s.name === 'C'));
+
+    // Sits back down with the same chips, no new buy-in.
+    room.sitDown(c.id);
+    assert.equal(room.engine.find(c.id)!.chips, chipsC);
+    assert.equal(views.get('sA')!.ledger.find(r => r.name === 'C')!.buyIn, 1000);
+    // Watcher sits down.
+    room.sitDown(w.id);
+    assert.ok(room.engine.find(w.id));
+    void b;
+    console.log('✓ stand up (after the hand), sit down with same chips, join to watch');
+    room.dispose();
+  }
+
   // ---- snapshot keeps the ledger and spectators
   {
     const { room } = makeRoom();

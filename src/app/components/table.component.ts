@@ -80,6 +80,22 @@ export const APP_NAME = 'Poker Pros';
             <button class="me-btn" (click)="profileTab.set('profile')" title="Profile & hand history">
               @if (profiles.profile().photo) { <img [src]="profiles.profile().photo" alt="" /> } @else { {{ game.me()?.avatar ?? '🙂' }} }
             </button>
+            @if (amWatching()) {
+              <button class="seat-btn sit" (click)="game.sitDown()" [disabled]="myLinePlace() > 0"
+                      [title]="myLinePlace() > 0 ? 'You sit down automatically when a seat opens' : 'Take a seat and play'">
+                {{ myLinePlace() > 0 ? 'In line #' + myLinePlace() : (s.players.length >= s.maxPlayers ? 'Get in line' : 'Sit down') }}
+              </button>
+              @if (myLinePlace() > 0) {
+                <button class="seat-btn" (click)="game.standUp()" title="Stop waiting for a seat">Just watch</button>
+              }
+            } @else if (s.youStandPending) {
+              <button class="seat-btn pending" (click)="game.sitDown()" title="You stand up when this hand ends — tap to stay">Standing after hand ✕</button>
+            } @else if (game.me()) {
+              <button class="seat-btn" (click)="game.standUp()" title="Leave your seat but stay to watch (chips kept)">Stand up</button>
+            }
+            @if (s.spectators.length) {
+              <span class="watching-chip" [title]="'Watching: ' + watcherNames()">👀 {{ s.spectators.length }}</span>
+            }
             <button class="ib leave" (click)="game.leave()" title="Leave table (switch room or log out)">
               <app-icon name="leave" />
             </button>
@@ -115,7 +131,8 @@ export const APP_NAME = 'Poker Pros';
                       @else { <span>{{ w.avatar }}</span> }
                       @if (!w.mic) { <i class="w-mute"><app-icon name="mic" [off]="true" /></i> }
                     </div>
-                    <div class="w-name">{{ $index + 1 }}. {{ w.name }}{{ w.id === s.youId ? ' (you)' : '' }}</div>
+                    <div class="w-name">{{ w.name }}{{ w.id === s.youId ? ' (you)' : '' }}</div>
+                    @if (w.waiting) { <div class="w-line">in line</div> }
                   </div>
                 }
               </div>
@@ -133,7 +150,9 @@ export const APP_NAME = 'Poker Pros';
                         {{ s.players.length < 2 ? 'Waiting for a friend…' : 'Deal the cards' }}
                       </button>
                       <div class="muted">Anyone at the table can deal once everyone has joined.</div>
-                      @if (amWatching()) { <div class="watching-note">👀 All seats are taken — you're #{{ linePosition() }} in line</div> }
+                      @if (amWatching()) {
+                        <div class="watching-note">👀 You're watching{{ myLinePlace() > 0 ? ' · #' + myLinePlace() + ' in line for a seat' : '' }}</div>
+                      }
                     </div>
                   } @else {
                     <div class="street-name">{{ streetName() }}</div>
@@ -163,7 +182,7 @@ export const APP_NAME = 'Poker Pros';
                       <div class="countdown">Next hand in <b>{{ nextHandSecs() }}s</b></div>
                     }
                     @if (amWatching()) {
-                      <div class="watching-note">👀 You're watching · #{{ linePosition() }} in line for a seat</div>
+                      <div class="watching-note">👀 You're watching{{ myLinePlace() > 0 ? ' · #' + myLinePlace() + ' in line for a seat' : ' · tap Sit down to play' }}</div>
                     }
                   }
                   @if (s.paused) {
@@ -473,6 +492,14 @@ export const APP_NAME = 'Poker Pros';
     .watcher.me .w-tile { border-color: #7c4dff; }
     .w-tile img, .w-tile app-video-tile { width: 100%; height: 100%; object-fit: cover; }
     .w-mute { position: absolute; top: 2px; left: 2px; --icon-bg: #dc2626; background: #dc2626; color: #fff; border-radius: 50%; width: 18px; height: 18px; display: grid; place-items: center; font-size: 10px; font-style: normal; }
+    .w-line { color: #fcd34d; font-size: 10px; font-weight: 700; }
+    .seat-btn { border: 1px solid #4b4175; background: #2c2547; color: #fff; font: 700 13px system-ui; padding: 7px 12px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+    .seat-btn:hover:not(:disabled) { filter: brightness(1.2); }
+    .seat-btn.sit { background: #16a34a; border-color: #22c55e; }
+    .seat-btn.sit:disabled { background: #3c3360; border-color: #4b4175; cursor: default; }
+    .seat-btn.pending { background: #92400e; border-color: #f59e0b; }
+    .watching-chip { color: #c4b5fd; font-size: 13px; font-weight: 700; padding: 0 4px; cursor: default; white-space: nowrap; }
+    @media (max-width: 560px) { .seat-btn { padding: 6px 9px; font-size: 12px; } }
     .w-name { color: #e8e4ff; font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .msg.sys.leave { color: #fca5a5; }
     .rebuy button { background: #16a34a; color: #fff; border: 0; border-radius: 10px; padding: 10px 18px; font-weight: 700; cursor: pointer; }
@@ -575,10 +602,14 @@ export class TableComponent {
     const s = this.game.state();
     return !!s && s.spectators.some(w => w.id === s.youId);
   });
-  linePosition = computed(() => {
+  /** Your place in line for a seat (0 = not waiting). */
+  myLinePlace = computed(() => {
     const s = this.game.state();
-    return s ? s.spectators.findIndex(w => w.id === s.youId) + 1 : 0;
+    if (!s) return 0;
+    const line = s.spectators.filter(w => w.waiting);
+    return line.findIndex(w => w.id === s.youId) + 1;
   });
+  watcherNames = computed(() => (this.game.state()?.spectators ?? []).map(w => w.name + (w.waiting ? ' (in line)' : '')).join(', '));
 
   /** People watching, with their video / photo. */
   spectatorTiles = computed(() => {

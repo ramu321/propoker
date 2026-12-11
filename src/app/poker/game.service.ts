@@ -77,7 +77,7 @@ export class GameService {
   }
 
   /** Join by room code (K7QX2M) or permanent room name (AllInAmigos, needs the PIN). */
-  async join(roomId: string, name: string, avatar: string, silent = false, pin?: string): Promise<boolean> {
+  async join(roomId: string, name: string, avatar: string, silent = false, pin?: string, watch = false): Promise<boolean> {
     const id = roomId.trim().replace(/^\/+/, '');
     const saved = this.load(id);
     const usePin = pin || this.recallPin(id) || undefined;
@@ -90,6 +90,7 @@ export class GameService {
         token: saved?.token,
         photo: this.profiles.profile().photo,
         pin: usePin,
+        watch,
       })
       .catch(() => null);
     if (silent && !res?.ok) {
@@ -172,6 +173,8 @@ export class GameService {
   start(): void { this.socket.emit('game:start'); }
   /** Any player can change the table theme ("auto" or a theme id). */
   setTheme(theme: string): void { this.socket.emit('admin:theme', theme); }
+  sitDown(): void { this.socket.emit('seat:sit'); }
+  standUp(): void { this.socket.emit('seat:stand'); }
   setTiming(t: { handDelaySeconds?: number; turnSeconds?: number }): void { this.socket.emit('admin:timing', t); }
   /** Any player can pause / resume. */
   pause(paused: boolean): void { this.socket.emit('admin:pause', paused); }

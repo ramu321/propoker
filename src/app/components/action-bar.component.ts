@@ -57,8 +57,15 @@ import { IconComponent } from './icon.component';
           </div>
         </div>
       </div>
-    } @else if (watchingPlace()) {
-      <div class="bar waiting">👀 You're watching — #{{ watchingPlace() }} in line for a seat. You'll sit down automatically when one opens.</div>
+    } @else if (watching()) {
+      <div class="bar waiting">
+        @if (watching()!.place > 0) {
+          👀 You're #{{ watching()!.place }} in line — you'll sit down automatically when a seat opens.
+        } @else {
+          <span>👀 You're watching.</span>
+          <button class="sit-btn" (click)="game.sitDown()">{{ watching()!.full ? 'Get in line for a seat' : 'Sit down & play' }}</button>
+        }
+      </div>
     } @else if (showState()) {
       <div class="bar waiting show-bar">
         @if (showState() === 'can') {
@@ -71,7 +78,16 @@ import { IconComponent } from './icon.component';
     } @else if (game.state()?.paused) {
       <div class="bar waiting">⏸ Game paused — anyone can resume</div>
     } @else if (waiting()) {
-      <div class="bar waiting">Waiting for <b>{{ waiting() }}</b>…</div>
+      <div class="bar waiting pre">
+        <span>Waiting for <b>{{ waiting() }}</b>…</span>
+        @if (canPreAct()) {
+          <label class="pre-opt" [class.on]="checkFold()">
+            <input type="checkbox" [checked]="checkFold()" (change)="checkFold.set(!checkFold())" />
+            <span>Check / Fold</span>
+            <small>{{ facingBet() ? 'will fold — there is a bet' : 'checks if no one bets' }}</small>
+          </label>
+        }
+      </div>
     } @else if (nextIn() !== null) {
       <div class="bar waiting">Next hand in <b>{{ nextIn() }}s</b></div>
     } @else {
@@ -119,6 +135,13 @@ import { IconComponent } from './icon.component';
     .pair { display: flex; gap: 8px; }
     .pair button { flex: 1; min-width: 0; }
     .show-bar { gap: 10px; }
+    .sit-btn { background: #16a34a; font-size: 15px; padding: 10px 16px; }
+    .pre { gap: 10px; }
+    .pre-opt { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; background: #2c2547; border: 2px solid #4b4175;
+      border-radius: 10px; padding: 9px 14px; color: #fff; font-weight: 800; font-size: 15px; cursor: pointer; user-select: none; }
+    .pre-opt.on { border-color: #f59e0b; background: #3b2a12; }
+    .pre-opt input { width: 20px; height: 20px; accent-color: #f59e0b; margin: 0; }
+    .pre-opt small { flex-basis: 100%; text-align: center; color: #a99fd0; font-weight: 600; font-size: 11px; }
     .show-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: #7c3aed; font-size: 15px; padding: 10px 18px; }
     .shown { display: inline-flex; align-items: center; gap: 6px; color: #4ade80; font-weight: 700; }
     /* Phones held upright: the panel sits under the table in a fixed-height strip, two columns side by side. */
@@ -151,6 +174,21 @@ export class ActionBarComponent {
   });
 
   constructor() {
+    // Check / Fold: act as soon as it's your turn (check if free, otherwise fold). Reset every hand.
+    effect(() => {
+      const s = this.game.state();
+      if (!s) return;
+      if (s.handNumber !== this.checkFoldHand) {
+        this.checkFoldHand = s.handNumber;
+        if (this.checkFold()) this.checkFold.set(false);
+        return;
+      }
+      const l = s.legal;
+      if (l && this.checkFold()) {
+        this.checkFold.set(false);
+        this.game.act({ type: l.canCheck ? 'check' : 'fold' });
+      }
+    });
     const tick = setInterval(() => this.now.set(Date.now()), 250);
     inject(DestroyRef).onDestroy(() => clearInterval(tick));
     // Pre-fill the minimum raise only when a new decision starts — not on every broadcast (chat, media…).
@@ -173,10 +211,30 @@ export class ActionBarComponent {
     if (!s || s.nextHandInMs === null || s.paused) return null;
     return Math.max(0, Math.ceil((s.nextHandInMs - (this.now() - this.game.receivedAt())) / 1000));
   });
-  /** Your place in line when all seats are taken (0 = you have a seat). */
-  watchingPlace = computed(() => {
+  /** You're in the room without a seat: your place in line (0 = just watching) and whether the table is full. */
+  watching = computed(() => {
     const s = this.game.state();
-    return s ? s.spectators.findIndex(w => w.id === s.youId) + 1 : 0;
+    const me = s?.spectators.find(w => w.id === s.youId);
+    if (!s || !me) return null;
+    return { place: me.waiting ? s.spectators.filter(w => w.waiting).findIndex(w => w.id === s.youId) + 1 : 0, full: s.players.length >= s.maxPlayers };
+  });
+
+  /** Pre-selected "Check / Fold" for when your turn comes (this hand only). */
+  checkFold = signal(false);
+  private checkFoldHand = -1;
+  /** You're still in this hand and can act later. */
+  canPreAct = computed(() => {
+    const s = this.game.state();
+    const me = this.game.me();
+    return !!s && !!me && s.phase === 'playing' && !s.paused && s.street !== 'showdown'
+      && me.holeCards.length > 0 && !me.folded && !me.allIn && !s.legal;
+  });
+  /** Someone has bet more than you, so Check / Fold would fold. */
+  facingBet = computed(() => {
+    const s = this.game.state();
+    const me = this.game.me();
+    if (!s || !me) return false;
+    return Math.max(0, ...s.players.map(p => p.bet)) > me.bet;
   });
 
   /** The amount that will actually be sent (typed values are kept inside the allowed range). */

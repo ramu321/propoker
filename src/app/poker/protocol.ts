@@ -24,6 +24,8 @@ export interface Spectator {
   connected: boolean;
   mic: boolean;
   cam: boolean;
+  /** Wants a seat (in line) rather than just watching. */
+  waiting: boolean;
 }
 
 /** One player's money for the current session (what they bought in for vs. what they have). */
@@ -94,8 +96,10 @@ export interface TableView {
   nextHandInMs: number | null;
   /** When everyone folded, board cards from this index on were dealt only to show (-1 otherwise). */
   runOutFrom: number;
-  /** People waiting for a seat, in line order. */
+  /** People without a seat (watching or in line), in join order. */
   spectators: Spectator[];
+  /** You asked to stand up and will after this hand. */
+  youStandPending: boolean;
   /** Buy-ins and current balances this session. */
   ledger: LedgerRow[];
 }
@@ -110,6 +114,8 @@ export interface JoinRequest {
   pin?: string;
   /** Reconnect token from a previous session in this room. */
   token?: string;
+  /** Come in without taking a seat. */
+  watch?: boolean;
 }
 
 export interface CreateRequest {
@@ -258,6 +264,9 @@ export interface ClientEvents {
   'admin:pause': (paused: boolean) => void;
   /** Anyone: change the table theme for everyone ("auto" or a theme id). */
   'admin:theme': (theme: string) => void;
+  /** Take a seat (or get in line) / give up your seat but stay and watch. */
+  'seat:sit': () => void;
+  'seat:stand': () => void;
   /** Anyone: change timing without resetting (seconds between hands, seconds to act). */
   'admin:timing': (timing: { handDelaySeconds?: number; turnSeconds?: number }) => void;
   'profile:update': (profile: ProfileUpdate) => void;

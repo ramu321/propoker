@@ -99,13 +99,13 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
   let user: UserRecord | null = null;
   let authToken: string | null = null;
 
-  const enter = async (r: Room, name: string, avatar: string, token: string | undefined, photo?: string | null): Promise<JoinResponse> => {
+  const enter = async (r: Room, name: string, avatar: string, token: string | undefined, photo?: string | null, watch = false): Promise<JoinResponse> => {
     if (room && memberId) room.disconnect(memberId, socket.id);
     // Signed-in players play under their account: same seat on every device, chips restored.
     const chips = user ? await store.getStack(r.key, user.id) : null;
     const member = user
-      ? r.join(socket.id, user.displayName, user.avatar, token, user.photo, { userId: user.id, chips })
-      : r.join(socket.id, name, avatar, token, photo);
+      ? r.join(socket.id, user.displayName, user.avatar, token, user.photo, { userId: user.id, chips, watch })
+      : r.join(socket.id, name, avatar, token, photo, { watch });
     if (!member) return { ok: false, error: `This room is full (${MAX_MEMBERS} people max, including those watching)` };
     room = r;
     memberId = member.id;
@@ -145,7 +145,7 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
         pin: req?.pin, token: req?.token, clientKey: clientKey(socket), userId: user?.id,
       });
       if (!res.ok) return ack(res);
-      ack(await enter(res.room, sanitizeName(req.name), String(req.avatar ?? ''), req.token, req.photo));
+      ack(await enter(res.room, sanitizeName(req.name), String(req.avatar ?? ''), req.token, req.photo, req.watch === true));
     } catch (err) {
       console.error('room:join failed', err);
       ack({ ok: false, error: 'Could not join the room — please try again' });
@@ -297,6 +297,15 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
     const err = room && memberId ? room.pause(memberId, !!paused) : 'Not in a room';
     if (err) socket.emit('room:error', err);
   });
+  socket.on('seat:sit', () => {
+    const err = room && memberId ? room.sitDown(memberId) : 'Not in a room';
+    if (err) socket.emit('room:error', err);
+  });
+  socket.on('seat:stand', () => {
+    const err = room && memberId ? room.standUp(memberId) : 'Not in a room';
+    if (err) socket.emit('room:error', err);
+  });
+
   socket.on('admin:timing', t => {
     if (!room || !memberId || !t || typeof t !== 'object') return;
     const err = room.setTiming(memberId, {
