@@ -149,6 +149,10 @@ export const APP_NAME = 'Poker Pros';
               </div>
             }
             <div class="table">
+              <!-- Ten padded chairs around the rail (players and Sit buttons sit on top). -->
+              @for (c of allChairs(); track c.seat) {
+                <div class="chair" [style.left.%]="c.cx" [style.top.%]="c.cy" [style.transform]="'translate(-50%, -50%) rotate(' + c.rot + 'deg)'"></div>
+              }
               <div class="felt">
                 @if (theme().emblem) { <div class="emblem" aria-hidden="true">{{ theme().emblem }}</div> }
                 <div class="center">
@@ -210,7 +214,7 @@ export const APP_NAME = 'Poker Pros';
               @if (amWatching()) {
                 @for (c of emptyChairs(); track c.seat) {
                   <button class="sit-here" [style.left.%]="c.x" [style.top.%]="c.y" (click)="game.sitDown(c.seat)" [title]="'Take seat ' + (c.seat + 1)">
-                    Sit
+                    Sit<br />down
                   </button>
                 }
               }
@@ -525,14 +529,32 @@ export const APP_NAME = 'Poker Pros';
     .seat-btn { border: 1px solid #4b4175; background: #2c2547; color: #fff; font: 700 13px system-ui; padding: 7px 12px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
     .seat-btn:hover:not(:disabled) { filter: brightness(1.2); }
     .seat-btn.buy { background: #15803d; border-color: #22c55e; }
+    /* Padded chair: back rest on the outside, seat cushion tucked under the rail. */
+    .chair {
+      position: absolute; width: calc(var(--seat-w, 110px) * 1.15); height: calc(var(--seat-w, 110px) * .55); pointer-events: none;
+      border-radius: 46% 46% 38% 38% / 60% 60% 40% 40%;
+      background:
+        repeating-linear-gradient(90deg, transparent 0 22%, rgba(255,255,255,.05) 22% 23%, transparent 23% 33%),
+        radial-gradient(ellipse at 50% 30%, #3a3a3e 0%, #1c1c1f 55%, #070708 100%);
+      box-shadow: inset 0 2px 2px rgba(255,255,255,.16), inset 0 -6px 10px rgba(0,0,0,.8), 0 6px 14px rgba(0,0,0,.75);
+    }
+    .chair::after {
+      content: ''; position: absolute; left: 6%; right: 6%; bottom: -14%; height: 36%;
+      border-radius: 0 0 50% 50% / 0 0 100% 100%;
+      background: linear-gradient(to bottom, #151517, #050506); box-shadow: 0 4px 8px rgba(0,0,0,.7);
+    }
+    /* Round "Sit down" button on open seats (watchers only). */
     .sit-here {
       position: absolute; transform: translate(-50%, -50%); z-index: 2; cursor: pointer;
-      border: 1px solid rgba(255,255,255,.35); border-radius: 999px; padding: 6px 18px;
-      background: rgba(10, 8, 20, .55); color: #fff; backdrop-filter: blur(2px);
-      font: 700 clamp(11px, calc(var(--seat-w, 110px) * .12), 14px) system-ui; letter-spacing: .06em; text-transform: uppercase;
-      transition: background .15s, border-color .15s;
+      width: calc(var(--seat-w, 110px) * .78); aspect-ratio: 1; border-radius: 50%;
+      border: clamp(2px, calc(var(--seat-w, 110px) * .028), 4px) solid #e6e6e6;
+      background: radial-gradient(circle at 50% 35%, #2b2b2e 0%, #0b0b0c 70%, #000 100%);
+      color: #fff; font: 800 clamp(11px, calc(var(--seat-w, 110px) * .15), 20px) / 1.1 system-ui; text-align: center;
+      box-shadow: 0 6px 16px rgba(0,0,0,.7), inset 0 1px 2px rgba(255,255,255,.2);
+      transition: transform .12s, border-color .15s, box-shadow .15s;
     }
-    .sit-here:hover { background: rgba(22, 163, 74, .85); border-color: #4ade80; }
+    .sit-here:hover { border-color: #4ade80; box-shadow: 0 0 0 3px rgba(74,222,128,.35), 0 6px 16px rgba(0,0,0,.7); transform: translate(-50%, -50%) scale(1.06); }
+    .sit-here:active { transform: translate(-50%, -50%) scale(.97); }
     .rebuy small { color: #a99fd0; font-weight: 500; font-size: 12px; }
     .seat-btn.sit { background: #16a34a; border-color: #22c55e; }
     .seat-btn.sit:disabled { background: #3c3360; border-color: #4b4175; cursor: default; }
@@ -720,6 +742,17 @@ export class TableComponent {
     const [rx, ry] = [42, 38];
     return { x: 50 + rx * cos, y: 50 + ry * sin, bx: 50 + rx * 0.66 * cos, by: 50 + ry * 0.6 * sin };
   }
+
+  /** All 10 chairs, drawn just outside the rail and turned to face the table. */
+  allChairs = computed(() => {
+    const s = this.game.state();
+    if (!s) return [];
+    const mine = s.players.find(p => p.id === s.youId)?.seat ?? 0;
+    return Array.from({ length: s.maxPlayers }, (_, seat) => {
+      const angle = Math.PI / 2 + ((seat - mine) * 2 * Math.PI) / s.maxPlayers;
+      return { seat, cx: 50 + 46 * Math.cos(angle), cy: 50 + 44.5 * Math.sin(angle), rot: (angle * 180) / Math.PI - 90 };
+    });
+  });
 
   /** Chairs nobody is sitting in. */
   emptyChairs = computed(() => {
