@@ -112,10 +112,21 @@ export class PokerEngine {
 
   // ---------------------------------------------------------------- seating
 
-  addPlayer(p: Pick<Player, 'id' | 'name' | 'avatar'>, chips = this.config.startingChips): Player {
+  addPlayer(p: Pick<Player, 'id' | 'name' | 'avatar'>, chips = this.config.startingChips, preferredSeat?: number): Player {
+    // Stood up (or left) during this hand and sat straight back down: keep the same seat and
+    // chips instead of adding them twice (both copies would be removed when the hand ends).
+    const existing = this.find(p.id);
+    if (existing) {
+      this.leaving.delete(p.id);
+      existing.name = p.name;
+      existing.avatar = p.avatar;
+      existing.sittingOut = existing.chips === 0;
+      return existing;
+    }
     const taken = new Set(this.players.map(x => x.seat));
     let seat = 0;
-    while (taken.has(seat)) seat++;
+    if (preferredSeat !== undefined && preferredSeat >= 0 && preferredSeat < 10 && !taken.has(preferredSeat)) seat = preferredSeat;
+    else while (taken.has(seat)) seat++;
     const player: Player = {
       ...p, seat, chips, holeCards: [], bet: 0, totalCommitted: 0,
       folded: true, allIn: false, hasActed: false, sittingOut: false,
@@ -190,13 +201,28 @@ export class PokerEngine {
     this.addLog(`— Table reset: everyone has $${config.startingChips}, blinds $${config.smallBlind}/$${config.bigBlind} —`);
   }
 
-  rebuy(id: string): void {
+  /** Is this player holding cards in the hand being played right now? */
+  isInLiveHand(id: string): boolean {
     const p = this.find(id);
-    if (p && p.chips === 0 && !this.isHandInProgress) {
-      p.chips = this.config.startingChips;
-      p.sittingOut = false;
-      this.addLog(`${p.name} rebuys for $${p.chips}`);
-    }
+    return !!p && this.isHandInProgress && p.holeCards.length > 0 && !p.folded;
+  }
+
+  /**
+   * Add a buy-in to a player's stack: a rebuy after busting or a top-up. Allowed any time
+   * they aren't playing a live hand (they join the next deal). Returns the amount added.
+   */
+  buyIn(id: string, amount = this.config.startingChips): number {
+    const p = this.find(id);
+    if (!p || amount <= 0 || this.leaving.has(id) || this.isInLiveHand(id)) return 0;
+    p.chips += amount;
+    p.sittingOut = false;
+    this.addLog(`${p.name} buys in for $${amount} (now $${p.chips})`);
+    return amount;
+  }
+
+  /** Old name: rebuy after busting. */
+  rebuy(id: string): void {
+    if (this.find(id)?.chips === 0) this.buyIn(id);
   }
 
   // --------------------------------------------------------------- getters

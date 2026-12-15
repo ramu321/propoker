@@ -97,6 +97,11 @@ export const APP_NAME = 'Poker Pros';
             } @else if (s.youStandPending) {
               <button class="seat-btn pending" (click)="game.sitDown()" title="You stand up when this hand ends — tap to stay">Standing after hand ✕</button>
             } @else if (game.me()) {
+              @if (canBuyIn()) {
+                <button class="seat-btn buy" (click)="buyIn()" [title]="'Add $' + s.settings.startingChips.toLocaleString() + ' to your stack (counts toward your total buy-in)'">
+                  + Buy in
+                </button>
+              }
               <button class="seat-btn" (click)="game.standUp()" title="Leave your seat but stay to watch (chips kept)">Stand up</button>
             }
             @if (s.spectators.length) {
@@ -201,6 +206,19 @@ export const APP_NAME = 'Poker Pros';
                 </div>
               </div>
 
+              <!-- Empty chairs: pick one to sit in (when you're watching). -->
+              @for (c of emptyChairs(); track c.seat) {
+                <div class="chair" [style.left.%]="c.x" [style.top.%]="c.y" [class.can-sit]="amWatching()">
+                  @if (amWatching()) {
+                    <button class="sit-here" (click)="game.sitDown(c.seat)" [title]="'Sit in chair ' + (c.seat + 1)">
+                      <span class="chair-icon">🪑</span><span>Sit</span>
+                    </button>
+                  } @else {
+                    <span class="chair-icon">🪑</span>
+                  }
+                </div>
+              }
+
               @for (seat of seats(); track seat.player.id) {
                 <app-seat
                   [style.left.%]="seat.x" [style.top.%]="seat.y"
@@ -230,7 +248,8 @@ export const APP_NAME = 'Poker Pros';
               @if (needsRebuy()) {
                 <div class="rebuy">
                   <span>You're out of chips!</span>
-                  <button (click)="game.rebuy()">Rebuy \${{ s.settings.startingChips }}</button>
+                  <button (click)="game.rebuy()">Buy in \${{ s.settings.startingChips.toLocaleString() }}</button>
+                  <small>You'll be dealt in from the next hand.</small>
                 </div>
               } @else {
                 <app-action-bar />
@@ -489,7 +508,7 @@ export const APP_NAME = 'Poker Pros';
     .m-name { color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .m-row.gone { opacity: .6; }
     .pos { color: #4ade80; } .neg { color: #f87171; }
-    .rail { position: absolute; left: 4px; top: 4px; z-index: 4; display: flex; flex-direction: column; gap: 6px; max-height: calc(100% - 8px); overflow-y: auto;
+    .rail { position: absolute; left: 4px; top: 4px; z-index: 4; display: flex; flex-direction: column; gap: 6px; max-height: 30%; overflow-y: auto;
       background: rgba(12,9,26,.75); border: 1px solid #3c3360; border-radius: 12px; padding: 6px; width: clamp(84px, 9cqw, 120px); }
     .rail-head { color: #c4b5fd; font-size: 11px; font-weight: 800; text-align: center; }
     .watcher { display: flex; flex-direction: column; align-items: center; gap: 2px; }
@@ -509,6 +528,16 @@ export const APP_NAME = 'Poker Pros';
     .w-line { color: #fcd34d; font-size: 10px; font-weight: 700; }
     .seat-btn { border: 1px solid #4b4175; background: #2c2547; color: #fff; font: 700 13px system-ui; padding: 7px 12px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
     .seat-btn:hover:not(:disabled) { filter: brightness(1.2); }
+    .seat-btn.buy { background: #15803d; border-color: #22c55e; }
+    .chair { position: absolute; transform: translate(-50%, -50%); z-index: 2; display: grid; place-items: center;
+      width: calc(var(--seat-w, 110px) * .62); aspect-ratio: 1; border-radius: 50%; border: 2px dashed rgba(255,255,255,.22); background: rgba(0,0,0,.18); }
+    .chair .chair-icon { font-size: calc(var(--seat-w, 110px) * .22); opacity: .45; }
+    .chair.can-sit { border-color: rgba(74,222,128,.7); background: rgba(22,101,52,.35); }
+    .sit-here { all: unset; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; height: 100%; justify-content: center; border-radius: 50%; }
+    .sit-here .chair-icon { opacity: .9; }
+    .sit-here span:last-child { color: #fff; font: 800 calc(var(--seat-w, 110px) * .13) system-ui; background: #16a34a; padding: 1px 10px; border-radius: 999px; }
+    .sit-here:hover { background: rgba(74,222,128,.25); }
+    .rebuy small { color: #a99fd0; font-weight: 500; font-size: 12px; }
     .seat-btn.sit { background: #16a34a; border-color: #22c55e; }
     .seat-btn.sit:disabled { background: #3c3360; border-color: #4b4175; cursor: default; }
     .seat-btn.pending { background: #92400e; border-color: #f59e0b; }
@@ -669,24 +698,56 @@ export class TableComponent {
   });
 
   /** Seats around an ellipse covering the whole table box, rotated so you are always at the bottom. */
+  /** You're holding cards in the hand being played right now. */
+  inLiveHand = computed(() => {
+    const s = this.game.state();
+    const me = this.game.me();
+    return !!s && !!me && ['preflop', 'flop', 'turn', 'river'].includes(s.street) && me.holeCards.length > 0 && !me.folded;
+  });
+  /** Top-up / rebuy allowed (not while you're in a live hand). */
+  canBuyIn = computed(() => this.game.state()?.phase === 'playing' && !!this.game.me() && !this.inLiveHand());
+
+  buyIn(): void {
+    const s = this.game.state();
+    if (!s) return;
+    const amount = '$' + s.settings.startingChips.toLocaleString();
+    if (confirm(`Buy in for ${amount} more? It's added to your stack and to your total buy-in for this table.`)) this.game.rebuy();
+  }
+
+  /** The 10 chairs around the table, turned so your own chair is at the bottom. */
+  private chairPos(chair: number): { x: number; y: number; bx: number; by: number } {
+    const s = this.game.state();
+    const mine = s?.players.find(p => p.id === s.youId)?.seat ?? 0;
+    const total = s?.maxPlayers ?? 10;
+    const angle = Math.PI / 2 + ((chair - mine) * 2 * Math.PI) / total;
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const [rx, ry] = [42, 38];
+    return { x: 50 + rx * cos, y: 50 + ry * sin, bx: 50 + rx * 0.66 * cos, by: 50 + ry * 0.6 * sin };
+  }
+
+  /** Chairs nobody is sitting in. */
+  emptyChairs = computed(() => {
+    const s = this.game.state();
+    if (!s) return [];
+    const taken = new Set(s.players.map(p => p.seat));
+    return Array.from({ length: s.maxPlayers }, (_, seat) => seat)
+      .filter(seat => !taken.has(seat))
+      .map(seat => ({ seat, ...this.chairPos(seat) }));
+  });
+
   seats = computed(() => {
     const s = this.game.state();
     if (!s) return [];
     const local = this.media.localStream();
     const remote = this.media.remoteStreams();
     const photos = this.game.photos();
-    const n = s.players.length;
-    const meIdx = Math.max(0, s.players.findIndex(p => p.id === s.youId));
-    const [rx, ry] = [42, 38];
     return s.players.map((player, index) => {
-      const angle = Math.PI / 2 + ((index - meIdx) * 2 * Math.PI) / n;
-      const cos = Math.cos(angle), sin = Math.sin(angle);
+      const { x, y, bx, by } = this.chairPos(player.seat);
       return {
         player, index,
         stream: player.id === s.youId ? local : remote[player.id] ?? null,
         photo: photos[player.id] ?? null,
-        x: 50 + rx * cos, y: 50 + ry * sin,
-        bx: 50 + rx * 0.66 * cos, by: 50 + ry * 0.6 * sin,
+        x, y, bx, by,
         winner: s.winners.find(w => w.playerId === player.id) ?? null,
       };
     });
@@ -802,10 +863,11 @@ export class TableComponent {
       .join(' · ');
   });
 
+  /** Busted: offer a buy-in right away, even while the others play a hand (you join the next deal). */
   needsRebuy = computed(() => {
     const s = this.game.state();
-    const inHand = !!s && ['preflop', 'flop', 'turn', 'river'].includes(s.street);
-    return !!this.game.me() && this.game.me()!.chips === 0 && s?.phase === 'playing' && !inHand;
+    const me = this.game.me();
+    return !!me && me.chips === 0 && s?.phase === 'playing' && !this.inLiveHand();
   });
 
   constructor() {

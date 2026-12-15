@@ -288,7 +288,7 @@ export class Room {
    * Give someone a seat. Chips: their saved stack (signed in), or what they left with earlier
    * this session, or a fresh buy-in.
    */
-  private seat(m: Member, saved: number | undefined, how: 'join' | 'line' | 'sit'): void {
+  private seat(m: Member, saved: number | undefined, how: 'join' | 'line' | 'sit', chair?: number): void {
     const key = this.ledgerKey(m);
     let entry = this.ledger.get(key);
     let chips: number;
@@ -307,6 +307,12 @@ export class Room {
       if (entry) entry.buyIn += chips;
       else entry = { name: m.name, buyIn: chips, leftWith: null };
     }
+    // Coming back with nothing left: buy in again rather than sitting there with $0.
+    if (chips === 0) {
+      chips = this.settings.startingChips;
+      entry.buyIn += chips;
+      returning = false;
+    }
     entry.name = m.name;
     entry.leftWith = null;
     this.ledger.set(key, entry);
@@ -314,7 +320,7 @@ export class Room {
     m.wantsSeat = true;
     m.standPending = false;
     m.pendingChips = undefined;
-    this.engine.addPlayer({ id: m.id, name: m.name, avatar: m.avatar }, chips);
+    this.engine.addPlayer({ id: m.id, name: m.name, avatar: m.avatar }, chips, chair);
     this.addLog(returning ? `${m.name} is back with $${chips}` : `${m.name} sits down with $${chips}`);
     const verb = how === 'line' ? `🪑 ${m.name} took a seat` : how === 'sit' ? `🪑 ${m.name} sat down`
       : returning ? `👋 ${m.name} is back` : `👋 ${m.name} joined the table`;
@@ -334,7 +340,7 @@ export class Room {
   }
 
   /** A watcher takes a seat now, or joins the line if the table is full. */
-  sitDown(memberId: string): string | null {
+  sitDown(memberId: string, chair?: number): string | null {
     const m = this.members.get(memberId);
     if (!m) return 'Not at this table';
     if (m.seated) {
@@ -344,9 +350,12 @@ export class Room {
       }
       return null;
     }
+    if (chair !== undefined && this.engine.players.some(p => p.seat === chair && p.id !== memberId)) {
+      return 'Someone just took that chair — pick another';
+    }
     m.wantsSeat = true;
     if (this.engine.seatedCount < MAX_PLAYERS) {
-      this.seat(m, m.pendingChips, 'sit');
+      this.seat(m, m.pendingChips, 'sit', chair);
     } else {
       this.notice(m, 'join', `🪑 ${m.name} is waiting for a seat`);
     }
@@ -632,14 +641,17 @@ export class Room {
     return null;
   }
 
+  /** Buy in again (after busting) or top up — any time you're not playing a live hand. */
   rebuy(memberId: string): void {
-    const before = this.engine.find(memberId)?.chips;
-    this.engine.rebuy(memberId);
-    const after = this.engine.find(memberId)?.chips ?? 0;
     const m = this.members.get(memberId);
-    if (m && before === 0 && after > 0) {
-      const entry = this.ledger.get(this.ledgerKey(m));
-      if (entry) entry.buyIn += after;
+    if (!m?.seated) return;
+    const added = this.engine.buyIn(memberId, this.settings.startingChips);
+    if (added > 0) {
+      const key = this.ledgerKey(m);
+      const entry = this.ledger.get(key) ?? { name: m.name, buyIn: 0, leftWith: null };
+      entry.buyIn += added;
+      this.ledger.set(key, entry);
+      this.notice(m, 'join', `💵 ${m.name} bought in for ${money(added)} · total buy-in ${money(entry.buyIn)}`);
       this.saveStacks([m]);
     }
     this.broadcast();
@@ -926,6 +938,15 @@ export class Room {
   // ----------------------------------------------------------------- views
 
   broadcast(): void {
+    // Safety net: anyone marked as seated who isn't actually at the table watches instead
+    // (so they get the Sit button back rather than being stuck).
+    for (const m of this.members.values()) {
+      if (m.seated && !this.engine.find(m.id)) {
+        m.seated = false;
+        m.wantsSeat = false;
+        m.standPending = false;
+      }
+    }
     for (const m of this.members.values()) {
       if (m.socketId) this.transport.sendState(m.socketId, this.viewFor(m.id));
     }

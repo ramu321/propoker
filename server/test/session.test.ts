@@ -165,6 +165,60 @@ async function main() {
     room.dispose();
   }
 
+  // ---- regression: stand up and sit straight back down mid-hand, then leave → real balance
+  {
+    const { room, views } = makeRoom({ nextHandDelayMs: 100_000 });
+    const a = room.join('sA', 'A', '')!;
+    const b = room.join('sB', 'B', '')!;
+    room.join('sC', 'C', '');
+    room.start(a.id);
+    while (room.engine.currentPlayer!.id !== b.id) room.act(room.engine.currentPlayer!.id, { type: 'call' });
+    room.act(b.id, { type: 'fold' });
+    const chipsB = room.engine.find(b.id)!.chips;
+    room.standUp(b.id);
+    room.sitDown(b.id);
+    while (room.engine.isHandInProgress) room.act(room.engine.currentPlayer!.id, { type: 'fold' });
+    assert.equal(room.engine.players.filter(p => p.id === b.id).length, 1, 'seated exactly once, not a ghost');
+    assert.equal(room.engine.find(b.id)!.chips, chipsB);
+    room.leave(b.id);
+    assert.match(views.get('sA')!.chat.filter(m => m.system).at(-1)!.text, new RegExp(`leaves with \\$${chipsB.toLocaleString('en-US')}`));
+    console.log('✓ stand up + sit down mid-hand keeps one seat and the real balance');
+    room.dispose();
+  }
+
+  // ---- busted mid-session: buy in while the next hand is being played; top-ups add up
+  {
+    const { room, views } = makeRoom({ nextHandDelayMs: 100_000 });
+    const a = room.join('sA', 'A', '')!;
+    const b = room.join('sB', 'B', '')!;
+    const c = room.join('sC', 'C', '')!;
+    room.engine.find(c.id)!.chips = 0;               // C is busted
+    room.start(a.id);                                  // hand goes on without C
+    assert.ok(room.engine.isHandInProgress);
+    room.rebuy(c.id);                                  // allowed: C isn't in this hand
+    assert.equal(room.engine.find(c.id)!.chips, 1000);
+    assert.equal(room.engine.find(c.id)!.sittingOut, false, 'plays from the next deal');
+    room.rebuy(a.id);                                  // A is in the live hand: not now
+    assert.equal(views.get('sA')!.ledger.find(r => r.name === 'A')!.buyIn, 1000);
+    while (room.engine.isHandInProgress) room.act(room.engine.currentPlayer!.id, { type: 'fold' });
+    room.rebuy(a.id);                                  // between hands: top-up works
+    assert.equal(views.get('sA')!.ledger.find(r => r.name === 'A')!.buyIn, 2000);
+    assert.equal(views.get('sA')!.ledger.find(r => r.name === 'C')!.buyIn, 2000);
+    // Busted, stands up, leaves, comes back and sits: fresh buy-in, not stuck at $0.
+    room.engine.find(c.id)!.chips = 0;
+    room.standUp(c.id);
+    room.leave(c.id);
+    const c2 = room.join('sC2', 'C', '', undefined, null, { watch: true })!;
+    assert.ok(views.get('sA')!.spectators.some(w => w.id === c2.id), 'comes back as a watcher with a Sit option');
+    room.sitDown(c2.id, 7);
+    assert.equal(room.engine.find(c2.id)!.chips, 1000);
+    assert.equal(room.engine.find(c2.id)!.seat, 7, 'sat in the chair they picked');
+    assert.equal(views.get('sA')!.ledger.find(r => r.name === 'C')!.buyIn, 3000, 'every buy-in counted');
+    assert.equal(room.sitDown(b.id, 7), null, 'already seated: nothing to do');
+    console.log('✓ buy-ins (busted mid-hand, top-ups, after leaving) all counted; chair choice');
+    room.dispose();
+  }
+
   // ---- snapshot keeps the ledger and spectators
   {
     const { room } = makeRoom();

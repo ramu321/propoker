@@ -265,7 +265,7 @@ export interface ClientEvents {
   /** Anyone: change the table theme for everyone ("auto" or a theme id). */
   'admin:theme': (theme: string) => void;
   /** Take a seat (or get in line) / give up your seat but stay and watch. */
-  'seat:sit': () => void;
+  'seat:sit': (chair?: number) => void;
   'seat:stand': () => void;
   /** Anyone: change timing without resetting (seconds between hands, seconds to act). */
   'admin:timing': (timing: { handDelaySeconds?: number; turnSeconds?: number }) => void;

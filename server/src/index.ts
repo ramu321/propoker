@@ -163,7 +163,8 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
       } else {
         r = manager.createQuick(req?.settings);
       }
-      ack(await enter(r, sanitizeName(req?.name), String(req?.avatar ?? ''), undefined, req?.photo));
+      // Everyone comes in watching and picks a chair (the table shows 10 with Sit buttons).
+      ack(await enter(r, sanitizeName(req?.name), String(req?.avatar ?? ''), undefined, req?.photo, true));
     } catch (err) {
       console.error('room:create failed', err);
       ack({ ok: false, error: 'Could not create the room — please try again' });
@@ -329,8 +330,9 @@ io.on('connection', (socket: Socket<ClientEvents, ServerEvents>) => {
     const err = room && memberId ? room.pause(memberId, !!paused) : 'Not in a room';
     if (err) socket.emit('room:error', err);
   });
-  socket.on('seat:sit', () => {
-    const err = room && memberId ? room.sitDown(memberId) : 'Not in a room';
+  socket.on('seat:sit', chair => {
+    const seatNo = Number.isInteger(chair) ? Number(chair) : undefined;
+    const err = room && memberId ? room.sitDown(memberId, seatNo) : 'Not in a room';
     if (err) socket.emit('room:error', err);
   });
   socket.on('seat:stand', () => {

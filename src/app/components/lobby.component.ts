@@ -192,9 +192,6 @@ import { AVATARS, ProfileComponent } from './profile.component';
         <div class="row checks">
           <label class="check" title="Voice is always on so the table can talk — you can mute any time at the table"><input type="checkbox" checked disabled /> Microphone (required)</label>
           <label class="check"><input type="checkbox" [(ngModel)]="useCam" /> Camera</label>
-          @if (mode() === 'join') {
-            <label class="check" title="Come in without a seat — sit down any time"><input type="checkbox" [(ngModel)]="justWatch" /> Just watch</label>
-          }
         </div>
 
         <button class="go" [disabled]="!canGo()" (click)="go()">
@@ -299,8 +296,6 @@ export class LobbyComponent {
   useCam = false;
   /** Voice is required: everyone joins with their microphone. */
   readonly useMic = true;
-  /** Join without taking a seat. */
-  justWatch = false;
 
   accounts = inject(AccountService);
   authMode = signal<'login' | 'signup' | 'guest'>((localStorage.getItem('poker:authMode') as 'login' | 'signup' | 'guest') || 'login');
@@ -496,7 +491,7 @@ export class LobbyComponent {
     const [sb, bb] = this.blinds[this.blindLevel];
     const startingChips = Math.max(this.minBuyIn(), Math.floor(Number(this.buyIn) || bb * 100));
     const ok = this.mode() === 'join'
-      ? await this.game.join(this.code, this.name.trim(), this.avatar, false, this.pin.trim() || undefined, this.justWatch)
+      ? await this.game.join(this.code, this.name.trim(), this.avatar, false, this.pin.trim() || undefined)
       : await this.game.createRoom(
           this.name.trim(), this.avatar,
           { smallBlind: sb, bigBlind: bb, startingChips, turnSeconds: this.turnSeconds, theme: 'auto', handDelaySeconds: 5 },
