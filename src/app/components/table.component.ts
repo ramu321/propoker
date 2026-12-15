@@ -206,17 +206,13 @@ export const APP_NAME = 'Poker Pros';
                 </div>
               </div>
 
-              <!-- Empty chairs: pick one to sit in (when you're watching). -->
-              @for (c of emptyChairs(); track c.seat) {
-                <div class="chair" [style.left.%]="c.x" [style.top.%]="c.y" [class.can-sit]="amWatching()">
-                  @if (amWatching()) {
-                    <button class="sit-here" (click)="game.sitDown(c.seat)" [title]="'Sit in chair ' + (c.seat + 1)">
-                      <span class="chair-icon">🪑</span><span>Sit</span>
-                    </button>
-                  } @else {
-                    <span class="chair-icon">🪑</span>
-                  }
-                </div>
+              <!-- Open seats: watchers pick one to sit in. -->
+              @if (amWatching()) {
+                @for (c of emptyChairs(); track c.seat) {
+                  <button class="sit-here" [style.left.%]="c.x" [style.top.%]="c.y" (click)="game.sitDown(c.seat)" [title]="'Take seat ' + (c.seat + 1)">
+                    Sit
+                  </button>
+                }
               }
 
               @for (seat of seats(); track seat.player.id) {
@@ -529,14 +525,14 @@ export const APP_NAME = 'Poker Pros';
     .seat-btn { border: 1px solid #4b4175; background: #2c2547; color: #fff; font: 700 13px system-ui; padding: 7px 12px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
     .seat-btn:hover:not(:disabled) { filter: brightness(1.2); }
     .seat-btn.buy { background: #15803d; border-color: #22c55e; }
-    .chair { position: absolute; transform: translate(-50%, -50%); z-index: 2; display: grid; place-items: center;
-      width: calc(var(--seat-w, 110px) * .62); aspect-ratio: 1; border-radius: 50%; border: 2px dashed rgba(255,255,255,.22); background: rgba(0,0,0,.18); }
-    .chair .chair-icon { font-size: calc(var(--seat-w, 110px) * .22); opacity: .45; }
-    .chair.can-sit { border-color: rgba(74,222,128,.7); background: rgba(22,101,52,.35); }
-    .sit-here { all: unset; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; height: 100%; justify-content: center; border-radius: 50%; }
-    .sit-here .chair-icon { opacity: .9; }
-    .sit-here span:last-child { color: #fff; font: 800 calc(var(--seat-w, 110px) * .13) system-ui; background: #16a34a; padding: 1px 10px; border-radius: 999px; }
-    .sit-here:hover { background: rgba(74,222,128,.25); }
+    .sit-here {
+      position: absolute; transform: translate(-50%, -50%); z-index: 2; cursor: pointer;
+      border: 1px solid rgba(255,255,255,.35); border-radius: 999px; padding: 6px 18px;
+      background: rgba(10, 8, 20, .55); color: #fff; backdrop-filter: blur(2px);
+      font: 700 clamp(11px, calc(var(--seat-w, 110px) * .12), 14px) system-ui; letter-spacing: .06em; text-transform: uppercase;
+      transition: background .15s, border-color .15s;
+    }
+    .sit-here:hover { background: rgba(22, 163, 74, .85); border-color: #4ade80; }
     .rebuy small { color: #a99fd0; font-weight: 500; font-size: 12px; }
     .seat-btn.sit { background: #16a34a; border-color: #22c55e; }
     .seat-btn.sit:disabled { background: #3c3360; border-color: #4b4175; cursor: default; }
