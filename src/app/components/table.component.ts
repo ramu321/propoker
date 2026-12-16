@@ -784,35 +784,52 @@ export class TableComponent {
   }
 
   /** The 10 chairs around the table, turned so your own chair is at the bottom. */
-  private chairPos(chair: number): { x: number; y: number; bx: number; by: number } {
+  /**
+   * Chairs shown around the table: everyone seated plus open chairs for people who could sit
+   * (one per person watching, at least one, and never fewer than two chairs in total). The
+   * table grows as people join, up to 10, and the chairs are spread evenly around it.
+   */
+  private visibleChairs = computed(() => {
     const s = this.game.state();
-    const mine = s?.players.find(p => p.id === s.youId)?.seat ?? 0;
-    const total = s?.maxPlayers ?? 10;
-    const angle = Math.PI / 2 + ((chair - mine) * 2 * Math.PI) / total;
+    if (!s) return [] as number[];
+    const taken = s.players.map(p => p.seat);
+    const free = Array.from({ length: s.maxPlayers }, (_, seat) => seat).filter(seat => !taken.includes(seat));
+    const wanted = Math.max(1, s.spectators.length, 2 - taken.length);
+    return [...taken, ...free.slice(0, Math.min(free.length, wanted))].sort((a, b) => a - b);
+  });
+
+  /** Where chair number `chair` sits: evenly spaced, turned so your own chair is at the bottom. */
+  private chairAngle(chair: number): number {
+    const s = this.game.state();
+    const list = this.visibleChairs();
+    const n = Math.max(list.length, 1);
+    const mine = s?.players.find(p => p.id === s.youId)?.seat;
+    const at = Math.max(0, list.indexOf(chair));
+    const base = mine !== undefined ? Math.max(0, list.indexOf(mine)) : 0;
+    return Math.PI / 2 + ((at - base) * 2 * Math.PI) / n;
+  }
+
+  private chairPos(chair: number): { x: number; y: number; bx: number; by: number } {
+    const angle = this.chairAngle(chair);
     const cos = Math.cos(angle), sin = Math.sin(angle);
     const [rx, ry] = [42, 38];
     return { x: 50 + rx * cos, y: 50 + ry * sin, bx: 50 + rx * 0.66 * cos, by: 50 + ry * 0.6 * sin };
   }
 
-  /** All 10 chairs, drawn just outside the rail and turned to face the table. */
-  allChairs = computed(() => {
-    const s = this.game.state();
-    if (!s) return [];
-    const mine = s.players.find(p => p.id === s.youId)?.seat ?? 0;
-    return Array.from({ length: s.maxPlayers }, (_, seat) => {
-      const angle = Math.PI / 2 + ((seat - mine) * 2 * Math.PI) / s.maxPlayers;
+  /** The chairs, drawn just outside the rail and turned to face the table. */
+  allChairs = computed(() =>
+    this.visibleChairs().map(seat => {
+      const angle = this.chairAngle(seat);
       return { seat, cx: 50 + 46 * Math.cos(angle), cy: 50 + 44.5 * Math.sin(angle), rot: (angle * 180) / Math.PI - 90 };
-    });
-  });
+    }),
+  );
 
-  /** Chairs nobody is sitting in. */
+  /** Open chairs (with a Sit down button for people watching). */
   emptyChairs = computed(() => {
     const s = this.game.state();
     if (!s) return [];
     const taken = new Set(s.players.map(p => p.seat));
-    return Array.from({ length: s.maxPlayers }, (_, seat) => seat)
-      .filter(seat => !taken.has(seat))
-      .map(seat => ({ seat, ...this.chairPos(seat) }));
+    return this.visibleChairs().filter(seat => !taken.has(seat)).map(seat => ({ seat, ...this.chairPos(seat) }));
   });
 
   seats = computed(() => {
