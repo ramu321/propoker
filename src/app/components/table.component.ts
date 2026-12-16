@@ -322,6 +322,7 @@ export const APP_NAME = 'Poker Pros';
         @if (adminOpen()) {
           <div class="modal-scrim" (click)="adminOpen.set(false)">
             <div class="modal" (click)="$event.stopPropagation()">
+              <button class="modal-x" (click)="adminOpen.set(false)" aria-label="Close" title="Close">✕</button>
               <h2>⚙ Table controls</h2>
               <p class="muted">Anyone at the table can use these.</p>
               @if (s.named) {
@@ -623,6 +624,11 @@ export const APP_NAME = 'Poker Pros';
     .chat-input input { flex: 1; padding: 9px; border-radius: 8px; border: 1px solid #3c3360; background: #0e0b1a; color: #fff; font-size: 16px; }
     .chat-input button { background: #7c4dff; border: 0; color: #fff; border-radius: 8px; padding: 0 14px; font-weight: 700; cursor: pointer; }
 
+    .modal-x {
+      position: sticky; top: 0; float: right; margin: -6px -6px 0 8px; z-index: 2; width: 36px; height: 36px; border-radius: 50%;
+      border: 1px solid #3c3360; background: #221b3a; color: #e8e4ff; font-size: 16px; cursor: pointer; display: grid; place-items: center;
+    }
+    .modal-x:hover { background: #3c3360; color: #fff; }
     .modal-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(5,3,12,.7); display: grid; place-items: center; padding: 16px; }
     .modal { width: min(420px, 100%); max-height: calc(100dvh - 32px); overflow-y: auto; background: #161127; border: 1px solid #3c3360; border-radius: 16px; padding: 20px; box-shadow: 0 30px 60px rgba(0,0,0,.6); color: #e8e4ff; }
     .modal h2 { margin: 0 0 6px; font-size: 18px; }
