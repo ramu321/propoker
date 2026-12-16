@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
 export type IconName =
   | 'video' | 'mic' | 'speaker' | 'chat' | 'pause' | 'play' | 'history' | 'settings'
-  | 'leave' | 'link' | 'check' | 'wifi' | 'eye';
+  | 'leave' | 'link' | 'check' | 'wifi' | 'eye' | 'menu';
 
 /**
  * Simple solid icons drawn as inline SVG (24×24 grid), coloured with `currentColor`.
@@ -15,6 +15,9 @@ export type IconName =
   template: `
     <svg viewBox="0 0 24 24" aria-hidden="true">
       @switch (name()) {
+        @case ('menu') {
+          <path class="line" d="M4 6.5h16M4 12h16M4 17.5h16" />
+        }
         @case ('video') {
           <rect x="2" y="6" width="13" height="12" rx="3" />
           <path d="M16.5 10.2 22 7v10l-5.5-3.2z" />

@@ -32,85 +32,94 @@ export const APP_NAME = 'Poker Pros';
       <div class="layout" [style]="themeVars()">
         <div class="main">
           <header>
-            <div class="title hide-sm">♠ {{ appName }}</div>
-            <button class="code" (click)="copyInvite()" title="Copy invite link">
-              <b>{{ s.roomId }}</b>
-              <app-icon [name]="copied() ? 'check' : 'link'" />
-              <span class="hide-sm">{{ copied() ? 'Copied!' : 'Invite' }}</span>
-            </button>
-            <div class="meta hide-sm">
-              @if (s.phase === 'playing') { Hand #{{ s.handNumber }} · } Blinds \${{ s.settings.smallBlind }}/\${{ s.settings.bigBlind }}
-              · <span [title]="theme().name">{{ theme().icon }} {{ theme().holiday ? theme().name : '' }}</span>
-            </div>
-            <div class="spacer"></div>
-            @if (s.phase === 'playing') {
-              <button class="ib hide-sm" [class.warn]="s.paused" (click)="game.pause(!s.paused)" [title]="s.paused ? 'Resume game' : 'Pause game'">
-                <app-icon [name]="s.paused ? 'play' : 'pause'" />
-              </button>
-            }
-            <button class="ib hide-sm" (click)="historyOpen.set(true)" title="Table history (every hand saved)">
-              <app-icon name="history" />
-            </button>
-            <button class="ib" (click)="openAdmin()" title="Table controls">
-              <app-icon name="settings" />
-            </button>
-            <div class="sound-wrap">
-              <button class="ib" [class.off]="!sound.effects()" (click)="soundMenu.set(!soundMenu())" title="Sound, voice check & display">
-                <app-icon name="speaker" [off]="!sound.effects()" />
-              </button>
-              @if (soundMenu()) {
-                <div class="menu" (click)="$event.stopPropagation()">
-                  <label><input type="checkbox" [checked]="sound.effects()" (change)="sound.setEffects(!sound.effects())" /> Sound effects</label>
-                  <div class="vc">
-                    <div class="vc-head">Voice connections</div>
-                    @for (l of voiceLinks(); track l.id) {
-                      <div class="vc-row"><span>{{ l.name }}</span><b [class]="'vc-' + l.state">{{ l.label }}</b></div>
-                    } @empty { <div class="vc-row"><span>Nobody else here yet</span></div> }
-                    <button class="vc-btn" (click)="media.reconnectAll(); soundMenu.set(false)">Reconnect voice</button>
-                  </div>
-                  <label><input type="checkbox" [checked]="profiles.handHelper()" (change)="profiles.setHandHelper(!profiles.handHelper())" /> Explain my hand</label>
-                  <button class="test" (click)="sound.play('reraise')">▶ Test</button>
-                </div>
-              }
-            </div>
-            <button class="ib" [class.off]="!media.micOn()" (click)="media.toggleMic()" [title]="media.micOn() ? 'Mute' : 'Unmute'">
-              <app-icon name="mic" [off]="!media.micOn()" />
-            </button>
-            <button class="ib" [class.off]="!media.camOn()" (click)="media.toggleCam()" [title]="media.camOn() ? 'Camera off' : 'Camera on'">
-              <app-icon name="video" [off]="!media.camOn()" />
-            </button>
-            <button class="ib" [class.active]="panelOpen()" (click)="togglePanel()" [title]="panelOpen() ? 'Hide chat' : 'Show chat'">
-              <app-icon name="chat" />
+            <button class="ib burger" [class.active]="menuOpen()" (click)="menuOpen.set(!menuOpen())" title="Menu" aria-label="Menu">
+              <app-icon name="menu" />
               @if (unread() > 0 && !panelOpen()) { <span class="dot">{{ unread() > 9 ? '9+' : unread() }}</span> }
             </button>
-            <button class="me-btn" (click)="profileTab.set('profile')" title="Profile & hand history">
-              @if (profiles.profile().photo) { <img [src]="profiles.profile().photo" alt="" /> } @else { {{ game.me()?.avatar ?? '🙂' }} }
-            </button>
-            @if (amWatching()) {
-              <button class="seat-btn sit" (click)="game.sitDown()" [disabled]="myLinePlace() > 0"
-                      [title]="myLinePlace() > 0 ? 'You sit down automatically when a seat opens' : 'Take a seat and play'">
-                {{ myLinePlace() > 0 ? 'In line #' + myLinePlace() : (s.players.length >= s.maxPlayers ? 'Get in line' : 'Sit down') }}
-              </button>
-              @if (myLinePlace() > 0) {
-                <button class="seat-btn" (click)="game.standUp()" title="Stop waiting for a seat">Just watch</button>
+            <div class="title">♠ <span class="hide-sm">{{ appName }} · </span>{{ s.roomId }}</div>
+            <div class="meta">
+              @if (s.phase === 'playing') { <span class="hide-sm">Hand #{{ s.handNumber }} · </span> }Blinds \${{ s.settings.smallBlind }}/\${{ s.settings.bigBlind }}
+              @if (s.paused) { · <b class="paused-tag">Paused</b> }
+            </div>
+            <div class="spacer"></div>
+            @if (!media.micOn()) { <span class="muted-tag" title="Your microphone is muted (menu → Microphone)">🔇</span> }
+          </header>
+
+          @if (menuOpen()) {
+            <div class="drawer-scrim" (click)="menuOpen.set(false)"></div>
+            <nav class="drawer" (keydown.escape)="menuOpen.set(false)">
+              <div class="d-head">
+                <button class="d-me" (click)="profileTab.set('profile'); menuOpen.set(false)" title="Profile & hand history">
+                  <span class="d-avatar">
+                    @if (profiles.profile().photo) { <img [src]="profiles.profile().photo" alt="" /> } @else { {{ game.me()?.avatar ?? '🙂' }} }
+                  </span>
+                  <span><b>{{ profiles.profile().name || 'Profile' }}</b><small>Profile & my hands</small></span>
+                </button>
+                <button class="d-close" (click)="menuOpen.set(false)" aria-label="Close menu">✕</button>
+              </div>
+
+              <div class="d-sec">My seat</div>
+              @if (amWatching()) {
+                @if (myLinePlace() > 0) {
+                  <div class="d-note">In line #{{ myLinePlace() }} — you'll sit down automatically when a seat opens.</div>
+                  <button class="d-item" (click)="game.standUp(); menuOpen.set(false)">Just watch (leave the line)</button>
+                } @else {
+                  <button class="d-item green" (click)="game.sitDown(); menuOpen.set(false)">
+                    {{ s.players.length >= s.maxPlayers ? 'Get in line for a seat' : 'Sit down (any open seat)' }}
+                  </button>
+                }
+              } @else if (s.youStandPending) {
+                <button class="d-item" (click)="game.sitDown(); menuOpen.set(false)">Stay seated (cancel stand up)</button>
+              } @else if (game.me()) {
+                @if (canBuyIn()) {
+                  <button class="d-item green" (click)="menuOpen.set(false); buyIn()">+ Buy in \${{ s.settings.startingChips.toLocaleString() }}</button>
+                }
+                <button class="d-item" (click)="game.standUp(); menuOpen.set(false)">Stand up (keep chips, watch)</button>
               }
-            } @else if (s.youStandPending) {
-              <button class="seat-btn pending" (click)="game.sitDown()" title="You stand up when this hand ends — tap to stay">Standing after hand ✕</button>
-            } @else if (game.me()) {
-              @if (canBuyIn()) {
-                <button class="seat-btn buy" (click)="buyIn()" [title]="'Add $' + s.settings.startingChips.toLocaleString() + ' to your stack (counts toward your total buy-in)'">
-                  + Buy in
+
+              <div class="d-sec">Voice & video</div>
+              <button class="d-item" (click)="media.toggleMic()">
+                <app-icon name="mic" [off]="!media.micOn()" /> Microphone <span class="d-state" [class.on]="media.micOn()">{{ media.micOn() ? 'On' : 'Muted' }}</span>
+              </button>
+              <button class="d-item" (click)="media.toggleCam()">
+                <app-icon name="video" [off]="!media.camOn()" /> Camera <span class="d-state" [class.on]="media.camOn()">{{ media.camOn() ? 'On' : 'Off' }}</span>
+              </button>
+              <button class="d-item" (click)="sound.setEffects(!sound.effects())">
+                <app-icon name="speaker" [off]="!sound.effects()" /> Sound effects <span class="d-state" [class.on]="sound.effects()">{{ sound.effects() ? 'On' : 'Off' }}</span>
+              </button>
+              <button class="d-item" (click)="profiles.setHandHelper(!profiles.handHelper())">
+                <app-icon name="eye" /> Show my hand name <span class="d-state" [class.on]="profiles.handHelper()">{{ profiles.handHelper() ? 'On' : 'Off' }}</span>
+              </button>
+              <div class="vc">
+                <div class="vc-head">Voice connections</div>
+                @for (l of voiceLinks(); track l.id) {
+                  <div class="vc-row"><span>{{ l.name }}</span><b [class]="'vc-' + l.state">{{ l.label }}</b></div>
+                } @empty { <div class="vc-row"><span>Nobody else here yet</span></div> }
+                <button class="vc-btn" (click)="media.reconnectAll(); menuOpen.set(false)">Reconnect voice</button>
+              </div>
+
+              <div class="d-sec">Table</div>
+              <button class="d-item" (click)="togglePanel(); menuOpen.set(false)">
+                <app-icon name="chat" /> {{ panelOpen() ? 'Hide chat' : 'Chat, log & money' }}
+                @if (unread() > 0 && !panelOpen()) { <span class="d-badge">{{ unread() }}</span> }
+              </button>
+              <button class="d-item" (click)="copyInvite()">
+                <app-icon [name]="copied() ? 'check' : 'link'" /> {{ copied() ? 'Invite link copied!' : 'Copy invite link' }}
+              </button>
+              @if (s.phase === 'playing') {
+                <button class="d-item" (click)="game.pause(!s.paused); menuOpen.set(false)">
+                  <app-icon [name]="s.paused ? 'play' : 'pause'" /> {{ s.paused ? 'Resume game' : 'Pause game' }}
                 </button>
               }
-              <button class="seat-btn" (click)="game.standUp()" title="Leave your seat but stay to watch (chips kept)">Stand up</button>
-            }
-            @if (s.spectators.length) {
-              <span class="watching-chip" [title]="'Watching: ' + watcherNames()">👀 {{ s.spectators.length }}</span>
-            }
-            <button class="ib leave" (click)="game.leave()" title="Leave table (switch room or log out)">
-              <app-icon name="leave" />
-            </button>
-          </header>
+              <button class="d-item" (click)="historyOpen.set(true); menuOpen.set(false)"><app-icon name="history" /> Table history</button>
+              <button class="d-item" (click)="openAdmin(); menuOpen.set(false)"><app-icon name="settings" /> Table controls</button>
+              @if (s.spectators.length) {
+                <div class="d-note">👀 Watching: {{ watcherNames() }}</div>
+              }
+              <div class="d-sec">Theme {{ theme().icon }} {{ theme().holiday ? theme().name : '' }}</div>
+              <button class="d-item leave" (click)="menuOpen.set(false); game.leave()"><app-icon name="leave" /> Leave table</button>
+            </nav>
+          }
           @if (!game.connected()) { <div class="toast warn">Reconnecting…</div> }
           @if (media.audioBlocked()) { <div class="toast tap">🔈 Tap anywhere to turn on sound</div> }
           @if (game.error() || media.error(); as msg) { <div class="toast">{{ msg }}</div> }
@@ -395,6 +404,41 @@ export const APP_NAME = 'Poker Pros';
     @media (prefers-reduced-motion: reduce) { .decor span { animation: none !important; } }
     .table-wrap { container-type: size; }
     .main { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 6px 10px 4px; position: relative; }
+    .burger { position: relative; }
+    .title { overflow: hidden; text-overflow: ellipsis; }
+    .paused-tag { color: #fbbf24; }
+    .muted-tag { font-size: 18px; }
+    .drawer-scrim { position: fixed; inset: 0; z-index: 35; background: rgba(5,3,12,.55); animation: fade .15s; }
+    .drawer {
+      position: fixed; top: 0; left: 0; bottom: 0; z-index: 36; width: min(320px, 88vw); overflow-y: auto;
+      background: #161127; border-right: 1px solid #3c3360; box-shadow: 12px 0 40px rgba(0,0,0,.6);
+      display: flex; flex-direction: column; gap: 4px; padding: 12px 12px 18px; animation: slide-in .2s ease-out;
+    }
+    @keyframes slide-in { from { transform: translateX(-100%); } to { transform: none; } }
+    @keyframes fade { from { opacity: 0; } }
+    .d-head { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid #2a2342; margin-bottom: 4px; }
+    .d-me { all: unset; flex: 1; display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 6px; border-radius: 10px; }
+    .d-me:hover { background: #221b3a; }
+    .d-me b { display: block; color: #fff; font-size: 15px; }
+    .d-me small { color: #a99fd0; font-size: 12px; }
+    .d-avatar { width: 42px; height: 42px; border-radius: 50%; background: #2c2547; display: grid; place-items: center; font-size: 22px; overflow: hidden; flex-shrink: 0; }
+    .d-avatar img { width: 100%; height: 100%; object-fit: cover; }
+    .d-close { background: none; border: 0; color: #a99fd0; font-size: 18px; cursor: pointer; padding: 6px 8px; }
+    .d-sec { color: #8b82b3; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; margin: 10px 4px 2px; }
+    .d-item {
+      display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: transparent; border: 0; color: #e8e4ff;
+      font: 600 14px system-ui; padding: 10px 10px; border-radius: 10px; cursor: pointer;
+    }
+    .d-item:hover { background: #221b3a; }
+    .d-item app-icon { width: 20px; height: 20px; flex-shrink: 0; }
+    .d-item.green { background: #15803d; color: #fff; justify-content: center; }
+    .d-item.green:hover { background: #16a34a; }
+    .d-item.leave { color: #fca5a5; margin-top: 8px; border-top: 1px solid #2a2342; border-radius: 0 0 10px 10px; }
+    .d-state { margin-left: auto; font-size: 12px; font-weight: 800; color: #f87171; }
+    .d-state.on { color: #4ade80; }
+    .d-badge { margin-left: auto; background: #dc2626; color: #fff; border-radius: 999px; font-size: 11px; padding: 1px 7px; }
+    .d-note { color: #c4b5fd; font-size: 12px; padding: 4px 10px; }
+    .drawer .vc { border-top: 0; margin: 2px 0 0; padding: 4px 10px; min-width: 0; }
     header { display: flex; align-items: center; gap: 8px; }
     .title { font-size: 19px; font-weight: 800; color: #fff; white-space: nowrap; }
     .code { background: #2c2547; border: 1px solid #3c3360; color: #e8e4ff; border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
@@ -636,7 +680,8 @@ export class TableComponent {
   tab = signal<'chat' | 'log' | 'money'>('chat');
   panelOpen = signal(this.initialPanelState());
   adminOpen = signal(false);
-  soundMenu = signal(false);
+  /** The ☰ menu (everything that used to be in the top bar). */
+  menuOpen = signal(false);
   historyOpen = signal(false);
   profileTab = signal<'profile' | 'history' | null>(null);
   sound = inject(SoundService);
